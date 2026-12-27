@@ -1664,15 +1664,15 @@
     }
 
     getActiveMetronomes() {
-      return this.currentLevel === 2 ? [this.metronomeA, this.metronomeB] : [this.metronome];
+      return this.currentLevel >= 2 ? [this.metronomeA, this.metronomeB] : [this.metronome];
     }
 
     syncMetronomesForLevel() {
-      if (this.currentLevel === 2) {
+      if (this.currentLevel >= 2) {
         this.metronomeA.syncMin = this.level.syncMin;
         this.metronomeA.syncMax = this.level.syncMax;
-        this.metronomeB.syncMin = 0.34;
-        this.metronomeB.syncMax = 0.48;
+        this.metronomeB.syncMin = this.currentLevel === 3 ? 0.30 : 0.34;
+        this.metronomeB.syncMax = this.currentLevel === 3 ? 0.42 : 0.48;
         this.metronomeA.reset();
         this.metronomeB.reset();
       } else {
@@ -1858,7 +1858,7 @@
           this.beatCount += 1;
         }
 
-        if (this.currentLevel === 2) {
+        if (this.currentLevel >= 2) {
           this.metronomeB.step(dt);
           const syncA = this.metronomeA.isSynced();
           const syncB = this.metronomeB.isSynced();
@@ -1918,7 +1918,7 @@
       this.environment.render(ctx, this.elapsedTime, this.beatPulse);
 
       // Metronome anchor(s)
-      if (this.currentLevel === 2) {
+      if (this.currentLevel >= 2) {
         this.renderDualSyncIndicators(ctx);
         this.metronomeA.render(ctx, this.metronomeA.beatPhase, this.metronomeA.beatPulse, this.state);
         this.metronomeB.render(ctx, this.metronomeB.beatPhase, this.metronomeB.beatPulse, this.state);
@@ -1928,7 +1928,7 @@
 
       // Level moving platform(s), ledges & exit portal
       const anySynced =
-        this.currentLevel === 2
+        this.currentLevel >= 2
           ? this.metronomeA.isSynced() && this.metronomeB.isSynced()
           : this.metronome.isSynced();
       this.level.render(ctx, this.elapsedTime, this.beatPulse, anySynced);
@@ -2137,7 +2137,12 @@
       ctx.fillStyle = '#8dffe0';
       ctx.shadowColor = 'rgba(110, 255, 212, 0.45)';
       ctx.shadowBlur = 18;
-      ctx.fillText(`ROOM ${String(this.currentLevel).padStart(2, '0')} COMPLETE`, cx, cy - 22);
+      const isFinal = this.currentLevel === this.levels.length;
+      ctx.fillText(
+        isFinal ? 'VAULT G1067 CLEARED' : `ROOM ${String(this.currentLevel).padStart(2, '0')} COMPLETE`,
+        cx,
+        cy - 22
+      );
       ctx.shadowBlur = 0;
 
       ctx.font = '14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
@@ -2146,7 +2151,13 @@
 
       ctx.font = '13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
       ctx.fillStyle = CONFIG.COLORS.textMuted;
-      ctx.fillText('PRESS [SPACE] / [ENTER] OR CLICK FOR NEXT SECTOR', cx, cy + 44);
+      ctx.fillText(
+        isFinal
+          ? 'PRESS [SPACE] / [ENTER] OR CLICK TO REPLAY FROM ROOM 01'
+          : 'PRESS [SPACE] / [ENTER] OR CLICK FOR NEXT SECTOR',
+        cx,
+        cy + 44
+      );
       ctx.restore();
     }
 
