@@ -1799,6 +1799,70 @@
   }
 
   // =========================================================================
+  // Lightweight Procedural Web Audio Synthesizer (no external assets)
+  // =========================================================================
+  class SoundFX {
+    constructor() {
+      this.ctx = null;
+      this.muted = false;
+    }
+
+    unlock() {
+      if (!this.ctx && (window.AudioContext || window.webkitAudioContext)) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        this.ctx = new AudioCtx();
+      }
+      if (this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+    }
+
+    tone(freq, duration = 0.08, type = 'sine', volume = 0.06, endFreq = null) {
+      if (this.muted || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, now + duration);
+      gain.gain.setValueAtTime(volume, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + duration);
+    }
+
+    tick(synced = false) {
+      this.tone(synced ? 880 : 520, 0.045, 'triangle', 0.03);
+    }
+
+    jump() {
+      this.tone(240, 0.12, 'sine', 0.05, 480);
+    }
+
+    syncLock() {
+      this.tone(523.25, 0.18, 'sine', 0.06);
+      setTimeout(() => this.tone(659.25, 0.22, 'sine', 0.06), 60);
+      setTimeout(() => this.tone(783.99, 0.28, 'sine', 0.06), 120);
+    }
+
+    empZap() {
+      this.tone(360, 0.26, 'sawtooth', 0.045, 75);
+    }
+
+    fail() {
+      this.tone(220, 0.3, 'sawtooth', 0.05, 95);
+    }
+
+    win() {
+      this.tone(523.25, 0.2, 'triangle', 0.07);
+      setTimeout(() => this.tone(659.25, 0.22, 'triangle', 0.07), 80);
+      setTimeout(() => this.tone(1046.5, 0.38, 'triangle', 0.07), 170);
+    }
+  }
+
+  // =========================================================================
   // Game Engine & State Management
   // =========================================================================
   class CryoMetronomeGame {
@@ -1819,6 +1883,7 @@
       this.rafId = null;
 
       this.environment = new CryoVaultEnvironment(this.width, this.height);
+      this.sfx = new SoundFX();
       this.emp = new EMPPulseSystem(this.width, this.height);
       this.metronome = new MetronomeCore(this.width * 0.5, this.height * 0.44, 'VALVE', 1);
       this.metronomeA = new MetronomeCore(430, 198, 'VALVE A', 0.68);
@@ -1926,7 +1991,12 @@
     }
 
     handleKeyDown(e) {
+      this.sfx.unlock();
       const key = e.key.toLowerCase();
+      if (key === 'm') {
+        this.sfx.muted = !this.sfx.muted;
+        return;
+      }
 
       if (key === 'arrowleft' || key === 'a') {
         e.preventDefault();
@@ -2008,6 +2078,7 @@
     }
 
     handlePointerDown(e) {
+      this.sfx.unlock();
       const pt = this.getCanvasPoint(e);
       if (this.state === GameState.PLAYING) {
         for (const m of this.getActiveMetronomes()) {
@@ -2108,6 +2179,7 @@
         this.beatPulse = primary.beatPulse;
         if (ticked && this.state === GameState.PLAYING) {
           this.beatCount += 1;
+          this.sfx.tick(primary.isSynced());
         }
 
         if (this.currentLevel >= 2) {
@@ -2117,6 +2189,7 @@
           const dualSynced = syncA && syncB;
           if (dualSynced && !this.wasDualSynced && this.state === GameState.PLAYING) {
             this.syncBurst = 1;
+            this.sfx.syncLock();
           }
           this.wasDualSynced = dualSynced;
           this.level.update(
@@ -2142,15 +2215,22 @@
             if (this.emp.state === 'active' && this.lastEmpState !== 'active') {
               const target = this.lastUsedMetronome || this.metronomeA;
               target.lock(3.0);
+              this.sfx.empZap();
             }
             this.lastEmpState = this.emp.state;
           }
+          const wasGrounded = this.player.grounded;
           this.player.update(dt, this.input, this.level.getPlatforms());
+          if (wasGrounded && !this.player.grounded && this.player.vy < 0) {
+            this.sfx.jump();
+          }
           if (this.level.checkHazard && this.level.checkHazard(this.player)) {
             this.player.spawnFrostPuff(16, 1.3);
+            this.sfx.fail();
             this.setState(GameState.GAME_OVER);
           } else if (this.level.checkExit(this.player)) {
             this.level.spawnCompletionBurst();
+            this.sfx.win();
             this.setState(GameState.LEVEL_COMPLETE);
           }
         } else if (this.state === GameState.TITLE) {
