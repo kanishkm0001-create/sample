@@ -1355,6 +1355,188 @@
   }
 
   // =========================================================================
+  // Brittle Frost Fracture Platform (stable -> cracking -> broken)
+  // =========================================================================
+  class FrostBridge {
+    constructor(x, y, w, h = 16, crackDuration = 1.15, refreezeDuration = 3.2) {
+      this.x = x;
+      this.y = y;
+      this.w = w;
+      this.h = h;
+      this.dy = 0;
+      this.crackDuration = crackDuration;
+      this.refreezeDuration = refreezeDuration;
+      this.state = 'stable'; // 'stable' | 'cracking' | 'broken'
+      this.timer = 0;
+      this.shards = [];
+    }
+
+    reset() {
+      this.state = 'stable';
+      this.timer = 0;
+      this.shards.length = 0;
+    }
+
+    isSolid() {
+      return this.state !== 'broken';
+    }
+
+    triggerCrack() {
+      if (this.state === 'stable') {
+        this.state = 'cracking';
+        this.timer = 0;
+      }
+    }
+
+    spawnShards(count) {
+      for (let i = 0; i < count; i++) {
+        this.shards.push({
+          x: this.x + randRange(8, this.w - 8),
+          y: this.y + randRange(2, this.h),
+          vx: randRange(-40, 40),
+          vy: randRange(20, 110),
+          size: randRange(3, 6),
+          life: 1,
+        });
+      }
+    }
+
+    update(dt, player) {
+      // Detect player standing on this bridge
+      if (this.state === 'stable' && player && player.grounded) {
+        const halfW = player.width * 0.5;
+        const onX = player.x + halfW * 0.6 >= this.x && player.x - halfW * 0.6 <= this.x + this.w;
+        const onY = Math.abs(player.y - this.y) <= 4;
+        if (onX && onY) {
+          this.triggerCrack();
+        }
+      }
+
+      if (this.state === 'cracking') {
+        this.timer += dt;
+        if (Math.random() < 0.25) this.spawnShards(1);
+        if (this.timer >= this.crackDuration) {
+          this.state = 'broken';
+          this.timer = 0;
+          this.spawnShards(12);
+        }
+      } else if (this.state === 'broken') {
+        this.timer += dt;
+        if (this.timer >= this.refreezeDuration) {
+          this.state = 'stable';
+          this.timer = 0;
+        }
+      }
+
+      for (let i = this.shards.length - 1; i >= 0; i--) {
+        const s = this.shards[i];
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        s.vy += 260 * dt;
+        s.life -= dt * 1.4;
+        if (s.life <= 0) this.shards.splice(i, 1);
+      }
+    }
+
+    render(ctx) {
+      ctx.save();
+
+      // Falling ice shards
+      for (const s of this.shards) {
+        ctx.fillStyle = `rgba(190, 244, 255, ${s.life * 0.8})`;
+        ctx.fillRect(s.x, s.y, s.size, s.size * 0.6);
+      }
+
+      if (this.state === 'broken') {
+        // Faint dashed outline showing where the ice will refreeze
+        const progress = clamp(this.timer / this.refreezeDuration, 0, 1);
+        ctx.strokeStyle = `rgba(120, 214, 255, ${0.12 + progress * 0.28})`;
+        ctx.setLineDash([4, 6]);
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(this.x, this.y, this.w, this.h);
+        ctx.setLineDash([]);
+        ctx.restore();
+        return;
+      }
+
+      const jitterX = this.state === 'cracking' ? Math.sin(this.timer * 48) * 1.8 : 0;
+      const drawX = this.x + jitterX;
+
+      ctx.fillStyle =
+        this.state === 'cracking'
+          ? 'rgba(130, 224, 255, 0.28)'
+          : 'rgba(92, 198, 242, 0.22)';
+      ctx.strokeStyle =
+        this.state === 'cracking'
+          ? 'rgba(255, 196, 130, 0.85)'
+          : 'rgba(180, 240, 255, 0.65)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.roundRect(drawX, this.y, this.w, this.h, 3);
+      ctx.fill();
+      ctx.stroke();
+
+      // Crack veins
+      const cracks = this.state === 'cracking' ? 4 : 1;
+      ctx.strokeStyle =
+        this.state === 'cracking' ? 'rgba(255, 224, 180, 0.9)' : 'rgba(210, 248, 255, 0.45)';
+      ctx.lineWidth = this.state === 'cracking' ? 1.5 : 1;
+      for (let i = 1; i <= cracks; i++) {
+        const cx = drawX + (this.w / (cracks + 1)) * i;
+        ctx.beginPath();
+        ctx.moveTo(cx, this.y + 1);
+        ctx.lineTo(cx - 5, this.y + this.h * 0.55);
+        ctx.lineTo(cx + 4, this.y + this.h - 1);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+  }
+
+  // =========================================================================
+  // Level 3 Final Vault (With Brittle Frost Fractures)
+  // =========================================================================
+  class FinalVaultLevel extends StorageVaultLevel {
+    constructor() {
+      super();
+      this.frostBridges = [
+        new FrostBridge(370, 434, 110, 16, 1.0, 3.0),
+        new FrostBridge(716, 344, 116, 16, 1.15, 3.2),
+      ];
+      // Replace those two static platforms with brittle frost bridges
+      this.staticPlatforms = [
+        { x: 196, y: 492, w: 148, h: 18, dy: 0 }, // Start ledge
+        { x: 920, y: 258, w: 164, h: 18, dy: 0 }, // Exit ledge
+      ];
+    }
+
+    reset() {
+      super.reset();
+      for (const fb of this.frostBridges) fb.reset();
+    }
+
+    getPlatforms() {
+      const solidBridges = this.frostBridges.filter((fb) => fb.isSolid());
+      return [this.liftA, this.liftB, ...this.staticPlatforms, ...solidBridges];
+    }
+
+    update(dt, phaseA, syncedA, phaseB = phaseA, syncedB = syncedA, player = null) {
+      super.update(dt, phaseA, syncedA, phaseB, syncedB);
+      for (const fb of this.frostBridges) {
+        fb.update(dt, player);
+      }
+    }
+
+    render(ctx, time, beatPulse, synced) {
+      super.render(ctx, time, beatPulse, synced);
+      for (const fb of this.frostBridges) {
+        fb.render(ctx);
+      }
+    }
+  }
+
+  // =========================================================================
   // Game Engine & State Management
   // =========================================================================
   class CryoMetronomeGame {
@@ -1378,7 +1560,7 @@
       this.metronome = new MetronomeCore(this.width * 0.5, this.height * 0.44, 'VALVE', 1);
       this.metronomeA = new MetronomeCore(430, 198, 'VALVE A', 0.68);
       this.metronomeB = new MetronomeCore(850, 198, 'VALVE B', 0.68);
-      this.levels = [new TutorialLevel(), new StorageVaultLevel(), new StorageVaultLevel()];
+      this.levels = [new TutorialLevel(), new StorageVaultLevel(), new FinalVaultLevel()];
       this.currentLevel = 1;
       this.level = this.levels[0];
       this.player = new Player(this.level.spawnX, this.level.spawnY);
@@ -1655,7 +1837,8 @@
             this.metronomeA.beatPhase,
             syncA,
             this.metronomeB.beatPhase,
-            syncB
+            syncB,
+            this.player
           );
         } else {
           this.wasDualSynced = false;
