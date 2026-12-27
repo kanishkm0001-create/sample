@@ -1609,6 +1609,30 @@
       ];
       this.frostBridges[1].timer = 1.1;
       this.frostBridges[2].timer = 0.6;
+      this.targetASynced = false;
+      this.targetBSynced = false;
+      this.exitUnlocked = false;
+    }
+
+    reset() {
+      super.reset();
+      this.targetASynced = false;
+      this.targetBSynced = false;
+      this.exitUnlocked = false;
+    }
+
+    update(dt, phaseA, syncedA, phaseB = phaseA, syncedB = syncedA, player = null) {
+      super.update(dt, phaseA, syncedA, phaseB, syncedB, player);
+      this.targetASynced = Boolean(syncedA);
+      this.targetBSynced = Boolean(syncedB);
+      if (this.targetASynced && this.targetBSynced) {
+        this.exitUnlocked = true;
+      }
+    }
+
+    checkExit(player) {
+      if (!this.exitUnlocked) return false;
+      return super.checkExit(player);
     }
 
     render(ctx, time, beatPulse, synced) {
@@ -1662,6 +1686,24 @@
       ctx.restore();
 
       super.render(ctx, time, beatPulse, synced);
+
+      // Dual-target exit lock badge above Room 04 portal
+      const ep = this.exitPortal;
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      if (!this.exitUnlocked) {
+        ctx.fillStyle = 'rgba(255, 178, 118, 0.92)';
+        ctx.fillText(
+          `LOCKED  [A:${this.targetASynced ? 'OK' : '--'} B:${this.targetBSynced ? 'OK' : '--'}]`,
+          ep.x,
+          ep.y - ep.h - 24
+        );
+      } else {
+        ctx.fillStyle = 'rgba(130, 255, 220, 0.95)';
+        ctx.fillText('DUAL TARGETS LOCKED', ep.x, ep.y - ep.h - 24);
+      }
+      ctx.restore();
     }
   }
 
