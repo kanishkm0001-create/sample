@@ -25,6 +25,20 @@
       textPrimary: '#e4f7ff',
       textMuted: 'rgba(182, 226, 245, 0.62)',
     },
+    PLAYER: {
+      GROUND_Y: 548,
+      LEFT_BOUND: 196,
+      RIGHT_BOUND: 1084,
+      MAX_SPEED: 310,
+      GROUND_ACCEL: 2400,
+      GROUND_DECEL: 2600,
+      AIR_ACCEL: 1500,
+      AIR_DECEL: 450,
+      GRAVITY: 1850,
+      JUMP_VELOCITY: -690,
+      WIDTH: 34,
+      HEIGHT: 68,
+    },
   };
 
   const GameState = Object.freeze({
@@ -470,6 +484,262 @@
   }
 
   // =========================================================================
+  // Controllable Player Character (Idle, Walking, Jumping)
+  // =========================================================================
+  class Player {
+    constructor(startX, groundY) {
+      this.startX = startX;
+      this.groundY = groundY;
+      this.width = CONFIG.PLAYER.WIDTH;
+      this.height = CONFIG.PLAYER.HEIGHT;
+      this.reset();
+    }
+
+    reset() {
+      this.x = this.startX;
+      this.y = this.groundY;
+      this.vx = 0;
+      this.vy = 0;
+      this.facing = 1; // 1 = right, -1 = left
+      this.grounded = true;
+      this.state = 'idle'; // 'idle' | 'walking' | 'jumping'
+      this.animTime = 0;
+      this.squashX = 1;
+      this.squashY = 1;
+      this.particles = [];
+    }
+
+    spawnFrostPuff(count, speedScale = 1) {
+      for (let i = 0; i < count; i++) {
+        this.particles.push({
+          x: this.x + randRange(-14, 14),
+          y: this.groundY - randRange(0, 4),
+          vx: randRange(-75, 75) * speedScale,
+          vy: randRange(-55, -12) * speedScale,
+          r: randRange(1.8, 3.8),
+          alpha: randRange(0.35, 0.72),
+          life: 1,
+          decay: randRange(1.8, 3.2),
+        });
+      }
+    }
+
+    update(dt, input) {
+      const cfg = CONFIG.PLAYER;
+      const moveDir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+
+      // Horizontal acceleration & smooth deceleration
+      const accel = this.grounded ? cfg.GROUND_ACCEL : cfg.AIR_ACCEL;
+      const decel = this.grounded ? cfg.GROUND_DECEL : cfg.AIR_DECEL;
+
+      if (moveDir !== 0) {
+        this.vx += moveDir * accel * dt;
+        this.vx = clamp(this.vx, -cfg.MAX_SPEED, cfg.MAX_SPEED);
+        this.facing = moveDir;
+      } else {
+        const drop = decel * dt;
+        if (Math.abs(this.vx) <= drop) {
+          this.vx = 0;
+        } else {
+          this.vx -= Math.sign(this.vx) * drop;
+        }
+      }
+
+      // Jump initiation (buffered via justPressed)
+      if (input.jumpPressed && this.grounded) {
+        this.vy = cfg.JUMP_VELOCITY;
+        this.grounded = false;
+        this.squashX = 0.84;
+        this.squashY = 1.18;
+        this.spawnFrostPuff(7, 1.0);
+        input.jumpPressed = false;
+      }
+
+      // Gravity
+      if (!this.grounded) {
+        this.vy += cfg.GRAVITY * dt;
+      }
+
+      // Integrate position
+      this.x += this.vx * dt;
+      this.y += this.vy * dt;
+
+      // Floor collision
+      if (this.y >= this.groundY) {
+        if (!this.grounded && this.vy > 140) {
+          this.squashX = 1.18;
+          this.squashY = 0.82;
+          this.spawnFrostPuff(6, 0.85);
+        }
+        this.y = this.groundY;
+        this.vy = 0;
+        this.grounded = true;
+      }
+
+      // Horizontal vault boundaries
+      const halfW = this.width * 0.5;
+      if (this.x < cfg.LEFT_BOUND + halfW) {
+        this.x = cfg.LEFT_BOUND + halfW;
+        if (this.vx < 0) this.vx = 0;
+      } else if (this.x > cfg.RIGHT_BOUND - halfW) {
+        this.x = cfg.RIGHT_BOUND - halfW;
+        if (this.vx > 0) this.vx = 0;
+      }
+
+      // Recover squash & stretch smoothly
+      this.squashX = lerp(this.squashX, 1, clamp(14 * dt, 0, 1));
+      this.squashY = lerp(this.squashY, 1, clamp(14 * dt, 0, 1));
+
+      // Determine animation state
+      if (!this.grounded) {
+        this.state = 'jumping';
+        this.animTime += dt * 6;
+      } else if (Math.abs(this.vx) > 14) {
+        this.state = 'walking';
+        this.animTime += dt * (6 + (Math.abs(this.vx) / cfg.MAX_SPEED) * 7.5);
+      } else {
+        this.state = 'idle';
+        this.animTime += dt * 2.8;
+      }
+
+      // Update local cryo boot particles
+      for (let i = this.particles.length - 1; i >= 0; i--) {
+        const p = this.particles[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vy += 120 * dt;
+        p.life -= p.decay * dt;
+        if (p.life <= 0) {
+          this.particles.splice(i, 1);
+        }
+      }
+    }
+
+    render(ctx, beatPulse) {
+      // Grounded frost puffs
+      for (const p of this.particles) {
+        ctx.fillStyle = `rgba(185, 240, 255, ${p.alpha * p.life})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r * p.life, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Contact shadow scales with height above floor
+      const heightAboveFloor = Math.max(0, this.groundY - this.y);
+      const shadowScale = clamp(1 - heightAboveFloor / 260, 0.35, 1);
+      ctx.save();
+      ctx.fillStyle = `rgba(2, 8, 16, ${0.52 * shadowScale})`;
+      ctx.beginPath();
+      ctx.ellipse(this.x, this.groundY + 2, 22 * shadowScale, 6 * shadowScale, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Character transform
+      ctx.save();
+      ctx.translate(this.x, this.y);
+      ctx.scale(this.facing * this.squashX, this.squashY);
+
+      const speedRatio = clamp(Math.abs(this.vx) / CONFIG.PLAYER.MAX_SPEED, 0, 1);
+      let bodyBob = 0;
+      let lean = 0;
+      let leftLegAngle = 0;
+      let rightLegAngle = 0;
+      let leftArmAngle = 0;
+      let rightArmAngle = 0;
+
+      if (this.state === 'idle') {
+        bodyBob = Math.sin(this.animTime) * 1.8;
+        leftArmAngle = Math.sin(this.animTime) * 0.06;
+        rightArmAngle = -leftArmAngle;
+      } else if (this.state === 'walking') {
+        const stride = Math.sin(this.animTime);
+        bodyBob = Math.abs(Math.cos(this.animTime)) * -3.5;
+        lean = 0.08 * speedRatio;
+        leftLegAngle = stride * 0.58;
+        rightLegAngle = -stride * 0.58;
+        leftArmAngle = -stride * 0.45;
+        rightArmAngle = stride * 0.45;
+      } else {
+        // Jumping pose shifts based on vertical velocity
+        const rising = this.vy < 0;
+        lean = rising ? 0.06 : -0.05;
+        leftLegAngle = rising ? -0.35 : 0.25;
+        rightLegAngle = rising ? 0.42 : -0.18;
+        leftArmAngle = rising ? -0.65 : -0.95;
+        rightArmAngle = rising ? 0.35 : -0.55;
+      }
+
+      ctx.translate(0, bodyBob);
+      ctx.rotate(lean);
+
+      // Back arm
+      this.drawLimb(ctx, -4, -44, leftArmAngle, 18, 6, '#0f273c');
+
+      // Back leg
+      this.drawLimb(ctx, -5, -24, leftLegAngle, 23, 8, '#0c2032');
+
+      // Torso (cryo suit chassis)
+      ctx.fillStyle = '#122f47';
+      ctx.strokeStyle = `rgba(120, 224, 255, ${0.42 + beatPulse * 0.2})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(-11, -48, 22, 26, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      // Chest cryo core line
+      ctx.fillStyle = `rgba(130, 232, 255, ${0.65 + beatPulse * 0.35})`;
+      ctx.fillRect(1, -41, 4, 11);
+
+      // Front leg
+      this.drawLimb(ctx, 5, -24, rightLegAngle, 23, 8, '#173a56');
+
+      // Front arm
+      this.drawLimb(ctx, 4, -44, rightArmAngle, 18, 6, '#1a4262');
+
+      // Helmet / Head
+      ctx.fillStyle = '#163752';
+      ctx.strokeStyle = 'rgba(155, 238, 255, 0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, -58, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Glowing visor
+      const visorGlow = ctx.createRadialGradient(6, -59, 0, 6, -59, 10);
+      visorGlow.addColorStop(0, 'rgba(205, 250, 255, 0.95)');
+      visorGlow.addColorStop(0.5, 'rgba(92, 214, 255, 0.45)');
+      visorGlow.addColorStop(1, 'rgba(92, 214, 255, 0)');
+      ctx.fillStyle = visorGlow;
+      ctx.beginPath();
+      ctx.arc(6, -59, 10, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#d8f9ff';
+      ctx.beginPath();
+      ctx.roundRect(1, -62, 9, 5, 2.5);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    drawLimb(ctx, ox, oy, angle, length, thickness, color) {
+      ctx.save();
+      ctx.translate(ox, oy);
+      ctx.rotate(angle);
+      ctx.fillStyle = color;
+      ctx.strokeStyle = 'rgba(110, 214, 255, 0.25)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(-thickness * 0.5, 0, thickness, length, thickness * 0.45);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // =========================================================================
   // Game Engine & State Management
   // =========================================================================
   class CryoMetronomeGame {
@@ -491,9 +761,17 @@
 
       this.environment = new CryoVaultEnvironment(this.width, this.height);
       this.metronome = new MetronomeCore();
+      this.player = new Player(this.width * 0.5, CONFIG.PLAYER.GROUND_Y);
+
+      this.input = {
+        left: false,
+        right: false,
+        jumpPressed: false,
+      };
 
       this.handleResize = this.handleResize.bind(this);
       this.handleKeyDown = this.handleKeyDown.bind(this);
+      this.handleKeyUp = this.handleKeyUp.bind(this);
       this.handlePointerDown = this.handlePointerDown.bind(this);
       this.loop = this.loop.bind(this);
 
@@ -504,6 +782,7 @@
       this.handleResize();
       window.addEventListener('resize', this.handleResize);
       window.addEventListener('keydown', this.handleKeyDown);
+      window.addEventListener('keyup', this.handleKeyUp);
       this.canvas.addEventListener('pointerdown', this.handlePointerDown);
       this.lastTimestamp = performance.now();
       this.rafId = requestAnimationFrame(this.loop);
@@ -521,6 +800,8 @@
         this.beatPhase = 0;
         this.beatCount = 0;
         this.lastBeatIndex = -1;
+        this.player.reset();
+        this.input.jumpPressed = false;
       }
     }
 
@@ -533,12 +814,26 @@
 
     handleKeyDown(e) {
       const key = e.key.toLowerCase();
-      if (key === ' ' || key === 'enter') {
+
+      if (key === 'arrowleft' || key === 'a') {
+        e.preventDefault();
+        this.input.left = true;
+      } else if (key === 'arrowright' || key === 'd') {
+        e.preventDefault();
+        this.input.right = true;
+      } else if (key === 'arrowup' || key === 'w') {
+        e.preventDefault();
+        if (this.state === GameState.PLAYING && !e.repeat) {
+          this.input.jumpPressed = true;
+        }
+      } else if (key === ' ' || key === 'enter') {
         e.preventDefault();
         if (this.state === GameState.TITLE || this.state === GameState.GAME_OVER) {
           this.setState(GameState.PLAYING);
         } else if (this.state === GameState.PAUSED) {
           this.setState(GameState.PLAYING);
+        } else if (this.state === GameState.PLAYING && key === ' ' && !e.repeat) {
+          this.input.jumpPressed = true;
         }
       } else if (key === 'p' || key === 'escape') {
         e.preventDefault();
@@ -552,7 +847,19 @@
         this.beatCount = 0;
         this.beatPhase = 0;
         this.lastBeatIndex = -1;
+        this.player.reset();
         this.setState(GameState.TITLE);
+      }
+    }
+
+    handleKeyUp(e) {
+      const key = e.key.toLowerCase();
+      if (key === 'arrowleft' || key === 'a') {
+        this.input.left = false;
+      } else if (key === 'arrowright' || key === 'd') {
+        this.input.right = false;
+      } else if (key === 'arrowup' || key === 'w' || key === ' ') {
+        this.input.jumpPressed = false;
       }
     }
 
@@ -578,6 +885,12 @@
             this.beatCount += 1;
           }
         }
+
+        if (this.state === GameState.PLAYING) {
+          this.player.update(dt, this.input);
+        } else if (this.state === GameState.TITLE) {
+          this.player.animTime += dt * 2.8;
+        }
       }
 
       // Exponential pulse decay for crisp metronome breathing
@@ -597,6 +910,9 @@
 
       // Central metronome anchor
       this.metronome.render(ctx, cx, cy, this.beatPhase, this.beatPulse, this.state);
+
+      // Player character on the vault floor
+      this.player.render(ctx, this.beatPulse);
 
       // HUD chrome
       this.renderHUD(ctx, w, h);
@@ -633,8 +949,12 @@
       // Subtle bottom control hint during active play
       if (this.state === GameState.PLAYING) {
         ctx.textAlign = 'center';
-        ctx.fillStyle = 'rgba(182, 226, 245, 0.52)';
-        ctx.fillText(`CYCLE ${String(this.beatCount).padStart(4, '0')}   ·   [P] PAUSE   ·   [R] RESET`, w * 0.5, h - 34);
+        ctx.fillStyle = 'rgba(182, 226, 245, 0.58)';
+        ctx.fillText(
+          `CYCLE ${String(this.beatCount).padStart(4, '0')}   ·   POSE ${this.player.state.toUpperCase()}   ·   [A/D or ←/→] MOVE   ·   [W/↑/SPACE] JUMP   ·   [P] PAUSE`,
+          w * 0.5,
+          h - 34
+        );
       }
 
       ctx.restore();
