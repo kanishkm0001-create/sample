@@ -921,6 +921,10 @@
   // =========================================================================
   class TutorialLevel {
     constructor() {
+      this.spawnX = 260;
+      this.spawnY = CONFIG.PLAYER.GROUND_Y;
+      this.syncMin = 0.30; // ~102 - 115 BPM
+      this.syncMax = 0.44;
       this.exitLedge = { x: 840, y: 392, w: 244, h: 18, dy: 0 };
       this.movingPlatform = {
         x: 540,
@@ -1067,6 +1071,242 @@
   }
 
   // =========================================================================
+  // Level 2 Cryogenic Storage Vault (Multi-Elevation + Icy Walls + Machinery)
+  // =========================================================================
+  class StorageVaultLevel {
+    constructor() {
+      this.spawnX = 250;
+      this.spawnY = 492;
+      this.syncMin = 0.20; // Faster target cadence (~111 - 125 BPM)
+      this.syncMax = 0.34;
+
+      this.staticPlatforms = [
+        { x: 196, y: 492, w: 148, h: 18, dy: 0 }, // Start ledge
+        { x: 390, y: 434, w: 150, h: 16, dy: 0 }, // Mid-low catwalk
+        { x: 716, y: 344, w: 140, h: 16, dy: 0 }, // High storage bridge
+        { x: 920, y: 258, w: 164, h: 18, dy: 0 }, // Exit ledge
+      ];
+
+      this.liftA = {
+        x: 562,
+        y: 440,
+        w: 132,
+        h: 16,
+        minY: 344,
+        maxY: 506,
+        dy: 0,
+      };
+
+      this.liftB = {
+        x: 846,
+        y: 300,
+        w: 108,
+        h: 16,
+        minY: 258,
+        maxY: 356,
+        dy: 0,
+      };
+
+      this.exitPortal = { x: 1030, y: 258, w: 50, h: 82 };
+      this.completionParticles = [];
+    }
+
+    reset() {
+      this.liftA.y = 440;
+      this.liftA.dy = 0;
+      this.liftB.y = 300;
+      this.liftB.dy = 0;
+      this.completionParticles.length = 0;
+    }
+
+    getPlatforms() {
+      return [this.liftA, this.liftB, ...this.staticPlatforms];
+    }
+
+    update(dt, beatPhase, synced) {
+      const prevA = this.liftA.y;
+      const rawA = (Math.sin(beatPhase * Math.PI) + 1) * 0.5;
+      const easedA = synced ? rawA * rawA * (3 - 2 * rawA) : rawA;
+      this.liftA.y = lerp(this.liftA.maxY, this.liftA.minY, easedA);
+      this.liftA.dy = this.liftA.y - prevA;
+
+      const prevB = this.liftB.y;
+      const rawB = (Math.sin((beatPhase + 1) * Math.PI) + 1) * 0.5;
+      const easedB = synced ? rawB * rawB * (3 - 2 * rawB) : rawB;
+      this.liftB.y = lerp(this.liftB.maxY, this.liftB.minY, easedB);
+      this.liftB.dy = this.liftB.y - prevB;
+
+      for (let i = this.completionParticles.length - 1; i >= 0; i--) {
+        const p = this.completionParticles[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.life -= p.decay * dt;
+        if (p.life <= 0) this.completionParticles.splice(i, 1);
+      }
+    }
+
+    checkExit(player) {
+      const p = this.exitPortal;
+      const inX = player.x >= p.x - p.w * 0.55 && player.x <= p.x + p.w * 0.55;
+      const inY = player.y >= p.y - 30 && player.y <= p.y + 18;
+      return inX && inY;
+    }
+
+    spawnCompletionBurst() {
+      const p = this.exitPortal;
+      for (let i = 0; i < 32; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = randRange(70, 270);
+        this.completionParticles.push({
+          x: p.x,
+          y: p.y - 40,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 45,
+          r: randRange(2, 4.5),
+          life: 1,
+          decay: randRange(0.9, 1.7),
+        });
+      }
+    }
+
+    render(ctx, time, beatPulse, synced) {
+      ctx.save();
+
+      // 1. Background cryogenic storage pods & cross-bracing
+      const podXs = [310, 445, 815, 960];
+      for (const px of podXs) {
+        ctx.fillStyle = 'rgba(10, 26, 42, 0.72)';
+        ctx.strokeStyle = 'rgba(125, 224, 255, 0.16)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(px, 118, 48, 390, 12);
+        ctx.fill();
+        ctx.stroke();
+
+        // Faint liquid cryo glow bar inside pod
+        const barH = 180 + Math.sin(time * 1.4 + px) * 26;
+        ctx.fillStyle = `rgba(92, 214, 255, ${0.12 + beatPulse * 0.08})`;
+        ctx.fillRect(px + 12, 490 - barH, 24, barH);
+      }
+
+      // 2. Overhead mechanical cross-beam & rotating vent gears
+      ctx.strokeStyle = 'rgba(120, 210, 245, 0.12)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(196, 138);
+      ctx.lineTo(1084, 138);
+      ctx.stroke();
+
+      for (const gx of [290, 990]) {
+        ctx.save();
+        ctx.translate(gx, 138);
+        ctx.rotate(time * (synced ? 0.9 : 0.45) * (gx < 500 ? 1 : -1));
+        ctx.strokeStyle = 'rgba(130, 220, 255, 0.2)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 24, 0, Math.PI * 2);
+        ctx.stroke();
+        for (let i = 0; i < 6; i++) {
+          const a = (i * Math.PI) / 3;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * 18, Math.sin(a) * 18);
+          ctx.lineTo(Math.cos(a) * 29, Math.sin(a) * 29);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 3. Icy frosted side walls framing the storage vault
+      ctx.fillStyle = 'rgba(145, 226, 255, 0.09)';
+      ctx.fillRect(196, 86, 18, 464);
+      ctx.fillRect(1066, 86, 18, 464);
+      ctx.strokeStyle = 'rgba(190, 244, 255, 0.24)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(214, 86);
+      ctx.lineTo(214, 550);
+      ctx.moveTo(1066, 86);
+      ctx.lineTo(1066, 550);
+      ctx.stroke();
+
+      // 4. Vertical tracks for Lift A and Lift B
+      for (const mp of [this.liftA, this.liftB]) {
+        const railX = mp.x + mp.w * 0.5;
+        ctx.strokeStyle = synced ? 'rgba(110, 255, 212, 0.3)' : 'rgba(104, 216, 255, 0.16)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        ctx.moveTo(railX, mp.minY - 8);
+        ctx.lineTo(railX, mp.maxY + 12);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // 5. Static storage vault platforms
+      for (const s of this.staticPlatforms) {
+        ctx.fillStyle = '#0d2236';
+        ctx.fillRect(s.x, s.y, s.w, s.h);
+        ctx.strokeStyle = `rgba(145, 232, 255, ${0.42 + beatPulse * 0.18})`;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(s.x, s.y, s.w, s.h);
+        // Subtle frost top highlight
+        ctx.fillStyle = 'rgba(205, 246, 255, 0.26)';
+        ctx.fillRect(s.x + 2, s.y + 1, s.w - 4, 2);
+      }
+
+      // 6. Metronome-controlled moving platforms
+      const glowColor = synced ? '110, 255, 212' : '104, 216, 255';
+      for (const mp of [this.liftA, this.liftB]) {
+        ctx.fillStyle = '#112c44';
+        ctx.strokeStyle = `rgba(${glowColor}, ${0.58 + beatPulse * 0.32})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(mp.x, mp.y, mp.w, mp.h, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = `rgba(${glowColor}, ${synced ? 0.85 : 0.45})`;
+        ctx.fillRect(mp.x + 14, mp.y + 2, mp.w - 28, 3);
+      }
+
+      // 7. Upper-right Exit Portal
+      const ep = this.exitPortal;
+      const pulse = 0.5 + 0.5 * Math.sin(time * 3.4);
+      const pGrad = ctx.createRadialGradient(ep.x, ep.y - 41, 6, ep.x, ep.y - 41, 62);
+      pGrad.addColorStop(0, `rgba(125, 255, 220, ${0.42 + pulse * 0.22})`);
+      pGrad.addColorStop(0.55, `rgba(72, 200, 235, ${0.14 + pulse * 0.08})`);
+      pGrad.addColorStop(1, 'rgba(72, 200, 235, 0)');
+      ctx.fillStyle = pGrad;
+      ctx.beginPath();
+      ctx.arc(ep.x, ep.y - 41, 62, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(18, 52, 68, 0.72)';
+      ctx.strokeStyle = `rgba(125, 255, 220, ${0.72 + pulse * 0.28})`;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.roundRect(ep.x - ep.w * 0.5, ep.y - ep.h, ep.w, ep.h, [25, 25, 4, 4]);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = 'rgba(165, 255, 228, 0.9)';
+      ctx.fillText('EXIT', ep.x, ep.y - ep.h - 10);
+
+      // 8. Completion particles
+      for (const p of this.completionParticles) {
+        ctx.fillStyle = `rgba(155, 255, 228, ${p.life})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r * p.life, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+  }
+
+  // =========================================================================
   // Game Engine & State Management
   // =========================================================================
   class CryoMetronomeGame {
@@ -1088,9 +1328,12 @@
 
       this.environment = new CryoVaultEnvironment(this.width, this.height);
       this.metronome = new MetronomeCore(this.width * 0.5, this.height * 0.44);
-      this.level = new TutorialLevel();
-      this.player = new Player(260, CONFIG.PLAYER.GROUND_Y);
+      this.levels = [new TutorialLevel(), new StorageVaultLevel()];
       this.currentLevel = 1;
+      this.level = this.levels[0];
+      this.player = new Player(this.level.spawnX, this.level.spawnY);
+      this.metronome.syncMin = this.level.syncMin;
+      this.metronome.syncMax = this.level.syncMax;
       this.transitionAlpha = 0;
 
       this.input = {
@@ -1137,8 +1380,13 @@
         this.beatCount = 0;
         this.lastBeatIndex = -1;
         this.currentLevel = 1;
+        this.level = this.levels[0];
         this.transitionAlpha = 0;
+        this.player.startX = this.level.spawnX;
+        this.player.y = this.level.spawnY;
         this.player.reset();
+        this.metronome.syncMin = this.level.syncMin;
+        this.metronome.syncMax = this.level.syncMax;
         this.metronome.reset();
         this.level.reset();
         this.input.jumpPressed = false;
@@ -1242,11 +1490,17 @@
     }
 
     advanceLevel() {
-      this.currentLevel += 1;
+      const nextIndex = this.currentLevel % this.levels.length;
+      this.currentLevel = nextIndex + 1;
+      this.level = this.levels[nextIndex];
       this.beatCount = 0;
       this.beatPhase = 0;
       this.lastBeatIndex = -1;
+      this.player.startX = this.level.spawnX;
       this.player.reset();
+      this.player.y = this.level.spawnY;
+      this.metronome.syncMin = this.level.syncMin;
+      this.metronome.syncMax = this.level.syncMax;
       this.metronome.reset();
       this.level.reset();
       this.transitionAlpha = 1;
