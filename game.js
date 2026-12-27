@@ -1918,6 +1918,9 @@
       this.player.y = this.level.spawnY;
       this.syncMetronomesForLevel();
       this.level.reset();
+      this.emp.reset();
+      this.lastEmpState = 'cooldown';
+      this.lastUsedMetronome = this.metronomeA;
       this.setState(GameState.PLAYING);
     }
 
@@ -2190,16 +2193,26 @@
       // Subtle tutorial instruction banner during active play
       if (this.state === GameState.PLAYING) {
         ctx.textAlign = 'center';
-        if (this.currentLevel === 2) {
+        if (this.currentLevel >= 2) {
+          const lockA = this.metronomeA.isLocked();
+          const lockB = this.metronomeB.isLocked();
           const dualSynced = this.metronomeA.isSynced() && this.metronomeB.isSynced();
-          ctx.fillStyle = dualSynced ? 'rgba(120, 255, 214, 0.94)' : 'rgba(182, 226, 245, 0.74)';
-          ctx.fillText(
-            dualSynced
-              ? 'DUAL CADENCE SYNCHRONIZED — CROSS TO THE EXIT PORTAL'
-              : 'ALIGN VALVE A [Q/E] & VALVE B [Z/X] INTO THEIR MINT BANDS',
-            w * 0.5,
-            28
-          );
+          if (lockA && !lockB) {
+            ctx.fillStyle = 'rgba(255, 184, 120, 0.94)';
+            ctx.fillText('VALVE A LOCKED — ADJUST VALVE B [Z/X] OR DRAG', w * 0.5, 28);
+          } else if (lockB && !lockA) {
+            ctx.fillStyle = 'rgba(255, 184, 120, 0.94)';
+            ctx.fillText('VALVE B LOCKED — ADJUST VALVE A [Q/E] OR DRAG', w * 0.5, 28);
+          } else {
+            ctx.fillStyle = dualSynced ? 'rgba(120, 255, 214, 0.94)' : 'rgba(182, 226, 245, 0.74)';
+            ctx.fillText(
+              dualSynced
+                ? 'DUAL CADENCE SYNCHRONIZED — CROSS TO THE EXIT PORTAL'
+                : 'ALIGN VALVE A [Q/E] & VALVE B [Z/X] INTO THEIR MINT BANDS',
+              w * 0.5,
+              28
+            );
+          }
         } else {
           const synced = this.metronome.isSynced();
           ctx.fillStyle = synced ? 'rgba(120, 255, 214, 0.88)' : 'rgba(182, 226, 245, 0.72)';
