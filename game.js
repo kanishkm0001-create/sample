@@ -1358,7 +1358,7 @@
   // Brittle Frost Fracture Platform (stable -> cracking -> broken)
   // =========================================================================
   class FrostBridge {
-    constructor(x, y, w, h = 16, crackDuration = 1.15, refreezeDuration = 3.2) {
+    constructor(x, y, w, h = 16, crackDuration = 1.15, refreezeDuration = 3.2, autoCycle = false, safeDuration = 2.6) {
       this.x = x;
       this.y = y;
       this.w = w;
@@ -1366,6 +1366,8 @@
       this.dy = 0;
       this.crackDuration = crackDuration;
       this.refreezeDuration = refreezeDuration;
+      this.autoCycle = autoCycle;
+      this.safeDuration = safeDuration;
       this.state = 'stable'; // 'stable' | 'cracking' | 'broken'
       this.timer = 0;
       this.shards = [];
@@ -1402,13 +1404,21 @@
     }
 
     update(dt, player) {
-      // Detect player standing on this bridge
-      if (this.state === 'stable' && player && player.grounded) {
-        const halfW = player.width * 0.5;
-        const onX = player.x + halfW * 0.6 >= this.x && player.x - halfW * 0.6 <= this.x + this.w;
-        const onY = Math.abs(player.y - this.y) <= 4;
-        if (onX && onY) {
-          this.triggerCrack();
+      if (this.state === 'stable') {
+        if (this.autoCycle) {
+          this.timer += dt;
+          if (this.timer >= this.safeDuration) {
+            this.triggerCrack();
+          }
+        }
+        // Detect player standing on this bridge
+        if (this.state === 'stable' && player && player.grounded) {
+          const halfW = player.width * 0.5;
+          const onX = player.x + halfW * 0.6 >= this.x && player.x - halfW * 0.6 <= this.x + this.w;
+          const onY = Math.abs(player.y - this.y) <= 4;
+          if (onX && onY) {
+            this.triggerCrack();
+          }
         }
       }
 
@@ -1490,6 +1500,15 @@
         ctx.stroke();
       }
 
+      // Warning countdown bar above bridge when cracking
+      if (this.state === 'cracking') {
+        const remain = 1 - clamp(this.timer / this.crackDuration, 0, 1);
+        ctx.fillStyle = 'rgba(20, 12, 8, 0.65)';
+        ctx.fillRect(drawX, this.y - 8, this.w, 4);
+        ctx.fillStyle = `rgba(255, 168, 100, ${0.65 + 0.35 * Math.sin(this.timer * 24)})`;
+        ctx.fillRect(drawX, this.y - 8, this.w * remain, 4);
+      }
+
       ctx.restore();
     }
   }
@@ -1501,9 +1520,11 @@
     constructor() {
       super();
       this.frostBridges = [
-        new FrostBridge(370, 434, 110, 16, 1.0, 3.0),
-        new FrostBridge(716, 344, 116, 16, 1.15, 3.2),
+        new FrostBridge(370, 434, 110, 16, 1.1, 2.8, true, 2.6),
+        new FrostBridge(716, 344, 116, 16, 1.2, 3.0, true, 2.9),
       ];
+      // Stagger second bridge so both cycle at different rhythms
+      this.frostBridges[1].timer = 1.4;
       // Replace those two static platforms with brittle frost bridges
       this.staticPlatforms = [
         { x: 196, y: 492, w: 148, h: 18, dy: 0 }, // Start ledge
