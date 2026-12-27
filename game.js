@@ -996,6 +996,10 @@
       return inX && inY;
     }
 
+    checkHazard(player) {
+      return player.y >= CONFIG.PLAYER.GROUND_Y - 2 && player.x > 344;
+    }
+
     spawnCompletionBurst() {
       const p = this.exitPortal;
       for (let i = 0; i < 28; i++) {
@@ -1176,6 +1180,10 @@
       return inX && inY;
     }
 
+    checkHazard(player) {
+      return player.y >= CONFIG.PLAYER.GROUND_Y - 2 && player.x > 344;
+    }
+
     spawnCompletionBurst() {
       const p = this.exitPortal;
       for (let i = 0; i < 32; i++) {
@@ -1278,6 +1286,21 @@
         ctx.fillRect(s.x + 2, s.y + 1, s.w - 4, 2);
       }
 
+      // Cryo hazard floor zone beneath the gaps (failure state if player drops in)
+      const hzY = CONFIG.PLAYER.GROUND_Y - 6;
+      const hzGrad = ctx.createLinearGradient(0, hzY - 12, 0, hzY + 12);
+      hzGrad.addColorStop(0, 'rgba(255, 130, 100, 0)');
+      hzGrad.addColorStop(0.5, `rgba(255, 130, 100, ${0.18 + beatPulse * 0.12})`);
+      hzGrad.addColorStop(1, 'rgba(255, 130, 100, 0.35)');
+      ctx.fillStyle = hzGrad;
+      ctx.fillRect(344, hzY - 12, 740, 20);
+      ctx.strokeStyle = 'rgba(255, 175, 120, 0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(344, hzY + 4);
+      ctx.lineTo(1084, hzY + 4);
+      ctx.stroke();
+
       // 6. Metronome-controlled moving platforms (each reflects its own valve sync state)
       for (const mp of [this.liftA, this.liftB]) {
         const mpSynced = Boolean(mp.synced);
@@ -1355,7 +1378,7 @@
       this.metronome = new MetronomeCore(this.width * 0.5, this.height * 0.44, 'VALVE', 1);
       this.metronomeA = new MetronomeCore(430, 198, 'VALVE A', 0.68);
       this.metronomeB = new MetronomeCore(850, 198, 'VALVE B', 0.68);
-      this.levels = [new TutorialLevel(), new StorageVaultLevel()];
+      this.levels = [new TutorialLevel(), new StorageVaultLevel(), new StorageVaultLevel()];
       this.currentLevel = 1;
       this.level = this.levels[0];
       this.player = new Player(this.level.spawnX, this.level.spawnY);
@@ -1543,13 +1566,25 @@
         }
       }
 
-      if (this.state === GameState.TITLE || this.state === GameState.GAME_OVER) {
+      if (this.state === GameState.TITLE) {
         this.setState(GameState.PLAYING);
+      } else if (this.state === GameState.GAME_OVER) {
+        this.restartCurrentLevel();
       } else if (this.state === GameState.LEVEL_COMPLETE) {
         this.advanceLevel();
       } else if (this.state === GameState.PAUSED) {
         this.setState(GameState.PLAYING);
       }
+    }
+
+    restartCurrentLevel() {
+      this.beatCount = 0;
+      this.player.startX = this.level.spawnX;
+      this.player.reset();
+      this.player.y = this.level.spawnY;
+      this.syncMetronomesForLevel();
+      this.level.reset();
+      this.setState(GameState.PLAYING);
     }
 
     advanceLevel() {
@@ -1633,7 +1668,10 @@
 
         if (this.state === GameState.PLAYING) {
           this.player.update(dt, this.input, this.level.getPlatforms());
-          if (this.level.checkExit(this.player)) {
+          if (this.level.checkHazard && this.level.checkHazard(this.player)) {
+            this.player.spawnFrostPuff(16, 1.3);
+            this.setState(GameState.GAME_OVER);
+          } else if (this.level.checkExit(this.player)) {
             this.level.spawnCompletionBurst();
             this.setState(GameState.LEVEL_COMPLETE);
           }
