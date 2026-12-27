@@ -413,18 +413,23 @@
   // Frost-Valve Metronome Core (Sliding Pendulum Weight)
   // =========================================================================
   class MetronomeCore {
-    constructor(cx, cy) {
+    constructor(cx, cy, label = 'VALVE', scale = 1) {
       this.cx = cx;
       this.cy = cy;
-      this.pivotY = cy + 18;
-      this.armMinLen = 36;
-      this.armMaxLen = 114;
-      this.armTotalLen = 126;
+      this.label = label;
+      this.scale = scale;
+      this.pivotY = cy + 18 * scale;
+      this.armMinLen = 36 * scale;
+      this.armMaxLen = 114 * scale;
+      this.armTotalLen = 126 * scale;
 
       // 0 = closest to pivot (fast, MAX_BPM), 1 = outer tip (slow, MIN_BPM)
       this.weightPos = 0.72;
       this.syncMin = 0.30; // Target sync zone (approx 102 - 115 BPM)
       this.syncMax = 0.44;
+      this.beatPhase = 0;
+      this.beatPulse = 0;
+      this.lastBeatIndex = -1;
       this.swingAngle = 0;
       this.isDragging = false;
       this.isHovered = false;
@@ -434,8 +439,25 @@
 
     reset() {
       this.weightPos = 0.72;
+      this.beatPhase = 0;
+      this.beatPulse = 0;
+      this.lastBeatIndex = -1;
       this.isDragging = false;
       this.isHovered = false;
+    }
+
+    step(dt) {
+      const beatsPerSec = this.getBPM() / 60;
+      this.beatPhase += dt * beatsPerSec;
+      const idx = Math.floor(this.beatPhase);
+      let ticked = false;
+      if (idx > this.lastBeatIndex) {
+        this.lastBeatIndex = idx;
+        this.beatPulse = 1;
+        ticked = true;
+      }
+      this.beatPulse *= Math.exp(-5.8 * dt);
+      return ticked;
     }
 
     isSynced() {
@@ -494,21 +516,21 @@
       this.weightY = weight.y;
 
       ctx.save();
-      const baseR = 118;
+      const baseR = 118 * this.scale;
       const ringAlpha = state === GameState.PAUSED ? 0.25 : 0.4 + pulse * 0.44;
 
       // Outer faint guide ring
       ctx.strokeStyle = 'rgba(110, 218, 255, 0.14)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(cx, cy, baseR + 28, 0, Math.PI * 2);
+      ctx.arc(cx, cy, baseR + 28 * this.scale, 0, Math.PI * 2);
       ctx.stroke();
 
       // Main pulsing cryo ring
       ctx.strokeStyle = `rgba(128, 228, 255, ${ringAlpha})`;
       ctx.lineWidth = 2.5 + pulse * 2;
       ctx.beginPath();
-      ctx.arc(cx, cy, baseR + pulse * 8, 0, Math.PI * 2);
+      ctx.arc(cx, cy, baseR + pulse * 8 * this.scale, 0, Math.PI * 2);
       ctx.stroke();
 
       // 4 cardinal calibration ticks
@@ -516,8 +538,8 @@
       ctx.lineWidth = 2;
       for (let i = 0; i < 4; i++) {
         const angle = (i * Math.PI) / 2;
-        const inner = baseR + 18;
-        const outer = baseR + 34;
+        const inner = baseR + 18 * this.scale;
+        const outer = baseR + 34 * this.scale;
         ctx.beginPath();
         ctx.moveTo(cx + Math.cos(angle) * inner, cy + Math.sin(angle) * inner);
         ctx.lineTo(cx + Math.cos(angle) * outer, cy + Math.sin(angle) * outer);
@@ -625,8 +647,8 @@
           ? 'rgba(225, 252, 255, 0.95)'
           : 'rgba(165, 225, 248, 0.68)';
         const pct = Math.round((1 - this.weightPos) * 100);
-        const tag = syncedNow ? '  ·  SYNC LOCKED' : '';
-        ctx.fillText(`VALVE ${pct}%  ·  ${bpm} BPM${tag}`, cx, cy + baseR + 48);
+        const tag = syncedNow ? '  ·  SYNC' : '';
+        ctx.fillText(`${this.label} ${pct}%  ·  ${bpm} BPM${tag}`, cx, cy + baseR + 40 * this.scale);
       }
 
       ctx.restore();
@@ -1123,18 +1145,20 @@
       return [this.liftA, this.liftB, ...this.staticPlatforms];
     }
 
-    update(dt, beatPhase, synced) {
+    update(dt, phaseA, syncedA, phaseB = phaseA, syncedB = syncedA) {
       const prevA = this.liftA.y;
-      const rawA = (Math.sin(beatPhase * Math.PI) + 1) * 0.5;
-      const easedA = synced ? rawA * rawA * (3 - 2 * rawA) : rawA;
+      const rawA = (Math.sin(phaseA * Math.PI) + 1) * 0.5;
+      const easedA = syncedA ? rawA * rawA * (3 - 2 * rawA) : rawA;
       this.liftA.y = lerp(this.liftA.maxY, this.liftA.minY, easedA);
       this.liftA.dy = this.liftA.y - prevA;
+      this.liftA.synced = syncedA;
 
       const prevB = this.liftB.y;
-      const rawB = (Math.sin((beatPhase + 1) * Math.PI) + 1) * 0.5;
-      const easedB = synced ? rawB * rawB * (3 - 2 * rawB) : rawB;
+      const rawB = (Math.sin((phaseB + 1) * Math.PI) + 1) * 0.5;
+      const easedB = syncedB ? rawB * rawB * (3 - 2 * rawB) : rawB;
       this.liftB.y = lerp(this.liftB.maxY, this.liftB.minY, easedB);
       this.liftB.dy = this.liftB.y - prevB;
+      this.liftB.synced = syncedB;
 
       for (let i = this.completionParticles.length - 1; i >= 0; i--) {
         const p = this.completionParticles[i];
@@ -1254,9 +1278,10 @@
         ctx.fillRect(s.x + 2, s.y + 1, s.w - 4, 2);
       }
 
-      // 6. Metronome-controlled moving platforms
-      const glowColor = synced ? '110, 255, 212' : '104, 216, 255';
+      // 6. Metronome-controlled moving platforms (each reflects its own valve sync state)
       for (const mp of [this.liftA, this.liftB]) {
+        const mpSynced = Boolean(mp.synced);
+        const glowColor = mpSynced ? '110, 255, 212' : '104, 216, 255';
         ctx.fillStyle = '#112c44';
         ctx.strokeStyle = `rgba(${glowColor}, ${0.58 + beatPulse * 0.32})`;
         ctx.lineWidth = 2;
@@ -1265,7 +1290,7 @@
         ctx.fill();
         ctx.stroke();
 
-        ctx.fillStyle = `rgba(${glowColor}, ${synced ? 0.85 : 0.45})`;
+        ctx.fillStyle = `rgba(${glowColor}, ${mpSynced ? 0.85 : 0.45})`;
         ctx.fillRect(mp.x + 14, mp.y + 2, mp.w - 28, 3);
       }
 
@@ -1327,13 +1352,14 @@
       this.rafId = null;
 
       this.environment = new CryoVaultEnvironment(this.width, this.height);
-      this.metronome = new MetronomeCore(this.width * 0.5, this.height * 0.44);
+      this.metronome = new MetronomeCore(this.width * 0.5, this.height * 0.44, 'VALVE', 1);
+      this.metronomeA = new MetronomeCore(430, 198, 'VALVE A', 0.68);
+      this.metronomeB = new MetronomeCore(850, 198, 'VALVE B', 0.68);
       this.levels = [new TutorialLevel(), new StorageVaultLevel()];
       this.currentLevel = 1;
       this.level = this.levels[0];
       this.player = new Player(this.level.spawnX, this.level.spawnY);
-      this.metronome.syncMin = this.level.syncMin;
-      this.metronome.syncMax = this.level.syncMax;
+      this.syncMetronomesForLevel();
       this.transitionAlpha = 0;
 
       this.input = {
@@ -1342,6 +1368,8 @@
         jumpPressed: false,
         valveFaster: false,
         valveSlower: false,
+        valveBFaster: false,
+        valveBSlower: false,
       };
 
       this.handleResize = this.handleResize.bind(this);
@@ -1393,6 +1421,25 @@
       }
     }
 
+    getActiveMetronomes() {
+      return this.currentLevel === 2 ? [this.metronomeA, this.metronomeB] : [this.metronome];
+    }
+
+    syncMetronomesForLevel() {
+      if (this.currentLevel === 2) {
+        this.metronomeA.syncMin = this.level.syncMin;
+        this.metronomeA.syncMax = this.level.syncMax;
+        this.metronomeB.syncMin = 0.34;
+        this.metronomeB.syncMax = 0.48;
+        this.metronomeA.reset();
+        this.metronomeB.reset();
+      } else {
+        this.metronome.syncMin = this.level.syncMin;
+        this.metronome.syncMax = this.level.syncMax;
+        this.metronome.reset();
+      }
+    }
+
     handleResize() {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       this.canvas.width = Math.round(this.width * dpr);
@@ -1431,6 +1478,12 @@
       } else if (key === 'e' || key === '=' || key === ']') {
         e.preventDefault();
         this.input.valveSlower = true;
+      } else if (key === 'z' || key === ',') {
+        e.preventDefault();
+        this.input.valveBFaster = true;
+      } else if (key === 'x' || key === '.') {
+        e.preventDefault();
+        this.input.valveBSlower = true;
       } else if (key === 'p' || key === 'escape') {
         e.preventDefault();
         if (this.state === GameState.PLAYING) {
@@ -1461,6 +1514,10 @@
         this.input.valveFaster = false;
       } else if (key === 'e' || key === '=' || key === ']') {
         this.input.valveSlower = false;
+      } else if (key === 'z' || key === ',') {
+        this.input.valveBFaster = false;
+      } else if (key === 'x' || key === '.') {
+        this.input.valveBSlower = false;
       }
     }
 
@@ -1474,10 +1531,14 @@
 
     handlePointerDown(e) {
       const pt = this.getCanvasPoint(e);
-      if (this.state === GameState.PLAYING && this.metronome.hitTestWeight(pt.x, pt.y, 34)) {
-        this.metronome.isDragging = true;
-        this.metronome.setWeightFromPointer(pt.x, pt.y);
-        return;
+      if (this.state === GameState.PLAYING) {
+        for (const m of this.getActiveMetronomes()) {
+          if (m.hitTestWeight(pt.x, pt.y, 34)) {
+            m.isDragging = true;
+            m.setWeightFromPointer(pt.x, pt.y);
+            return;
+          }
+        }
       }
 
       if (this.state === GameState.TITLE || this.state === GameState.GAME_OVER) {
@@ -1499,9 +1560,7 @@
       this.player.startX = this.level.spawnX;
       this.player.reset();
       this.player.y = this.level.spawnY;
-      this.metronome.syncMin = this.level.syncMin;
-      this.metronome.syncMax = this.level.syncMax;
-      this.metronome.reset();
+      this.syncMetronomesForLevel();
       this.level.reset();
       this.transitionAlpha = 1;
       this.setState(GameState.PLAYING);
@@ -1509,40 +1568,54 @@
 
     handlePointerMove(e) {
       const pt = this.getCanvasPoint(e);
-      if (this.metronome.isDragging) {
-        this.metronome.setWeightFromPointer(pt.x, pt.y);
+      for (const m of this.getActiveMetronomes()) {
+        if (m.isDragging) {
+          m.setWeightFromPointer(pt.x, pt.y);
+        }
+        m.isHovered = this.state === GameState.PLAYING && m.hitTestWeight(pt.x, pt.y, 34);
       }
-      this.metronome.isHovered =
-        this.state === GameState.PLAYING && this.metronome.hitTestWeight(pt.x, pt.y, 34);
     }
 
     handlePointerUp() {
-      this.metronome.isDragging = false;
+      for (const m of [this.metronome, this.metronomeA, this.metronomeB]) {
+        m.isDragging = false;
+      }
     }
 
     update(dt) {
       if (this.state !== GameState.PAUSED) {
         if (this.state === GameState.PLAYING) {
           const valveSpeed = 0.85;
-          if (this.input.valveFaster) this.metronome.nudgeWeight(-valveSpeed * dt);
-          if (this.input.valveSlower) this.metronome.nudgeWeight(valveSpeed * dt);
-        }
-
-        this.elapsedTime += dt;
-        const beatsPerSec = this.metronome.getBPM() / 60;
-        this.beatPhase += dt * beatsPerSec;
-
-        const currentBeatIndex = Math.floor(this.beatPhase);
-        if (currentBeatIndex > this.lastBeatIndex) {
-          this.lastBeatIndex = currentBeatIndex;
-          this.beatPulse = 1;
-          if (this.state === GameState.PLAYING) {
-            this.beatCount += 1;
+          const active = this.getActiveMetronomes();
+          if (this.input.valveFaster) active[0].nudgeWeight(-valveSpeed * dt);
+          if (this.input.valveSlower) active[0].nudgeWeight(valveSpeed * dt);
+          if (active[1]) {
+            if (this.input.valveBFaster) active[1].nudgeWeight(-valveSpeed * dt);
+            if (this.input.valveBSlower) active[1].nudgeWeight(valveSpeed * dt);
           }
         }
 
-        const synced = this.metronome.isSynced();
-        this.level.update(dt, this.beatPhase, synced);
+        this.elapsedTime += dt;
+        const primary = this.getActiveMetronomes()[0];
+        const ticked = primary.step(dt);
+        this.beatPhase = primary.beatPhase;
+        this.beatPulse = primary.beatPulse;
+        if (ticked && this.state === GameState.PLAYING) {
+          this.beatCount += 1;
+        }
+
+        if (this.currentLevel === 2) {
+          this.metronomeB.step(dt);
+          this.level.update(
+            dt,
+            this.metronomeA.beatPhase,
+            this.metronomeA.isSynced(),
+            this.metronomeB.beatPhase,
+            this.metronomeB.isSynced()
+          );
+        } else {
+          this.level.update(dt, this.metronome.beatPhase, this.metronome.isSynced());
+        }
 
         if (this.state === GameState.PLAYING) {
           this.player.update(dt, this.input, this.level.getPlatforms());
@@ -1574,11 +1647,20 @@
       // Background cryogenic vault environment
       this.environment.render(ctx, this.elapsedTime, this.beatPulse);
 
-      // Central metronome anchor
-      this.metronome.render(ctx, this.beatPhase, this.beatPulse, this.state);
+      // Metronome anchor(s)
+      if (this.currentLevel === 2) {
+        this.metronomeA.render(ctx, this.metronomeA.beatPhase, this.metronomeA.beatPulse, this.state);
+        this.metronomeB.render(ctx, this.metronomeB.beatPhase, this.metronomeB.beatPulse, this.state);
+      } else {
+        this.metronome.render(ctx, this.metronome.beatPhase, this.metronome.beatPulse, this.state);
+      }
 
-      // Level 1 moving platform, exit ledge & portal
-      this.level.render(ctx, this.elapsedTime, this.beatPulse, this.metronome.isSynced());
+      // Level moving platform(s), ledges & exit portal
+      const anySynced =
+        this.currentLevel === 2
+          ? this.metronomeA.isSynced() && this.metronomeB.isSynced()
+          : this.metronome.isSynced();
+      this.level.render(ctx, this.elapsedTime, this.beatPulse, anySynced);
 
       // Player character on the vault floor / platforms
       this.player.render(ctx, this.beatPulse);
