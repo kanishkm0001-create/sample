@@ -433,6 +433,7 @@
       this.swingAngle = 0;
       this.isDragging = false;
       this.isHovered = false;
+      this.lockTimer = 0;
       this.weightX = cx;
       this.weightY = this.pivotY - this.getWeightRadius();
     }
@@ -444,9 +445,22 @@
       this.lastBeatIndex = -1;
       this.isDragging = false;
       this.isHovered = false;
+      this.lockTimer = 0;
+    }
+
+    isLocked() {
+      return this.lockTimer > 0;
+    }
+
+    lock(duration = 3.0) {
+      this.lockTimer = Math.max(this.lockTimer, duration);
+      this.isDragging = false;
     }
 
     step(dt) {
+      if (this.lockTimer > 0) {
+        this.lockTimer = Math.max(0, this.lockTimer - dt);
+      }
       const beatsPerSec = this.getBPM() / 60;
       this.beatPhase += dt * beatsPerSec;
       const idx = Math.floor(this.beatPhase);
@@ -487,6 +501,7 @@
     }
 
     setWeightFromPointer(px, py) {
+      if (this.isLocked()) return;
       const dx = px - this.cx;
       const dy = this.pivotY - py;
       const dist = Math.hypot(dx, dy);
@@ -495,6 +510,7 @@
     }
 
     nudgeWeight(delta) {
+      if (this.isLocked()) return;
       this.weightPos = clamp(this.weightPos + delta, 0, 1);
     }
 
@@ -640,15 +656,21 @@
       if (state === GameState.PLAYING) {
         ctx.textAlign = 'center';
         ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        const lockedNow = this.isLocked();
         const syncedNow = this.isSynced();
-        ctx.fillStyle = syncedNow
-          ? 'rgba(118, 255, 214, 0.95)'
-          : this.isDragging
-          ? 'rgba(225, 252, 255, 0.95)'
-          : 'rgba(165, 225, 248, 0.68)';
-        const pct = Math.round((1 - this.weightPos) * 100);
-        const tag = syncedNow ? '  ·  SYNC' : '';
-        ctx.fillText(`${this.label} ${pct}%  ·  ${bpm} BPM${tag}`, cx, cy + baseR + 40 * this.scale);
+        if (lockedNow) {
+          ctx.fillStyle = 'rgba(255, 178, 120, 0.95)';
+          ctx.fillText(`${this.label} LOCKED ${this.lockTimer.toFixed(1)}s`, cx, cy + baseR + 40 * this.scale);
+        } else {
+          ctx.fillStyle = syncedNow
+            ? 'rgba(118, 255, 214, 0.95)'
+            : this.isDragging
+            ? 'rgba(225, 252, 255, 0.95)'
+            : 'rgba(165, 225, 248, 0.68)';
+          const pct = Math.round((1 - this.weightPos) * 100);
+          const tag = syncedNow ? '  ·  SYNC' : '';
+          ctx.fillText(`${this.label} ${pct}%  ·  ${bpm} BPM${tag}`, cx, cy + baseR + 40 * this.scale);
+        }
       }
 
       ctx.restore();
@@ -1695,6 +1717,8 @@
       this.transitionAlpha = 0;
       this.wasDualSynced = false;
       this.syncBurst = 0;
+      this.lastUsedMetronome = this.metronomeA;
+      this.lastEmpState = 'cooldown';
 
       this.input = {
         left: false,
@@ -1867,9 +1891,10 @@
       const pt = this.getCanvasPoint(e);
       if (this.state === GameState.PLAYING) {
         for (const m of this.getActiveMetronomes()) {
-          if (m.hitTestWeight(pt.x, pt.y, 34)) {
+          if (!m.isLocked() && m.hitTestWeight(pt.x, pt.y, 34)) {
             m.isDragging = true;
             m.setWeightFromPointer(pt.x, pt.y);
+            this.lastUsedMetronome = m;
             return;
           }
         }
@@ -1933,11 +1958,23 @@
         if (this.state === GameState.PLAYING) {
           const valveSpeed = 0.85;
           const active = this.getActiveMetronomes();
-          if (this.input.valveFaster) active[0].nudgeWeight(-valveSpeed * dt);
-          if (this.input.valveSlower) active[0].nudgeWeight(valveSpeed * dt);
+          if (this.input.valveFaster) {
+            active[0].nudgeWeight(-valveSpeed * dt);
+            this.lastUsedMetronome = active[0];
+          }
+          if (this.input.valveSlower) {
+            active[0].nudgeWeight(valveSpeed * dt);
+            this.lastUsedMetronome = active[0];
+          }
           if (active[1]) {
-            if (this.input.valveBFaster) active[1].nudgeWeight(-valveSpeed * dt);
-            if (this.input.valveBSlower) active[1].nudgeWeight(valveSpeed * dt);
+            if (this.input.valveBFaster) {
+              active[1].nudgeWeight(-valveSpeed * dt);
+              this.lastUsedMetronome = active[1];
+            }
+            if (this.input.valveBSlower) {
+              active[1].nudgeWeight(valveSpeed * dt);
+              this.lastUsedMetronome = active[1];
+            }
           }
         }
 
@@ -1979,6 +2016,11 @@
         if (this.state === GameState.PLAYING) {
           if (this.currentLevel >= 2) {
             this.emp.update(dt);
+            if (this.emp.state === 'active' && this.lastEmpState !== 'active') {
+              const target = this.lastUsedMetronome || this.metronomeA;
+              target.lock(3.0);
+            }
+            this.lastEmpState = this.emp.state;
           }
           this.player.update(dt, this.input, this.level.getPlatforms());
           if (this.level.checkHazard && this.level.checkHazard(this.player)) {
