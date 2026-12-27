@@ -47,6 +47,7 @@
     TITLE: 'TITLE',
     PLAYING: 'PLAYING',
     PAUSED: 'PAUSED',
+    LEVEL_COMPLETE: 'LEVEL_COMPLETE',
     GAME_OVER: 'GAME_OVER',
   });
 
@@ -421,7 +422,9 @@
       this.armTotalLen = 126;
 
       // 0 = closest to pivot (fast, MAX_BPM), 1 = outer tip (slow, MIN_BPM)
-      this.weightPos = 0.62;
+      this.weightPos = 0.72;
+      this.syncMin = 0.30; // Target sync zone (approx 102 - 115 BPM)
+      this.syncMax = 0.44;
       this.swingAngle = 0;
       this.isDragging = false;
       this.isHovered = false;
@@ -430,9 +433,13 @@
     }
 
     reset() {
-      this.weightPos = 0.62;
+      this.weightPos = 0.72;
       this.isDragging = false;
       this.isHovered = false;
+    }
+
+    isSynced() {
+      return this.weightPos >= this.syncMin && this.weightPos <= this.syncMax;
     }
 
     getBPM() {
@@ -534,6 +541,19 @@
       ctx.lineTo(cx + sinA * this.armMaxLen, pivotY - cosA * this.armMaxLen);
       ctx.stroke();
 
+      // Target sync band highlighted directly along the pendulum rail
+      const synced = this.isSynced();
+      const sStart = lerp(this.armMinLen, this.armMaxLen, this.syncMin);
+      const sEnd = lerp(this.armMinLen, this.armMaxLen, this.syncMax);
+      ctx.strokeStyle = synced
+        ? `rgba(110, 255, 212, ${0.72 + pulse * 0.28})`
+        : 'rgba(110, 255, 212, 0.36)';
+      ctx.lineWidth = synced ? 7 : 5;
+      ctx.beginPath();
+      ctx.moveTo(cx + sinA * sStart, pivotY - cosA * sStart);
+      ctx.lineTo(cx + sinA * sEnd, pivotY - cosA * sEnd);
+      ctx.stroke();
+
       // Graduated valve notch marks along the arm
       ctx.strokeStyle = 'rgba(180, 238, 255, 0.45)';
       ctx.lineWidth = 1.2;
@@ -598,11 +618,15 @@
       if (state === GameState.PLAYING) {
         ctx.textAlign = 'center';
         ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-        ctx.fillStyle = this.isDragging
+        const syncedNow = this.isSynced();
+        ctx.fillStyle = syncedNow
+          ? 'rgba(118, 255, 214, 0.95)'
+          : this.isDragging
           ? 'rgba(225, 252, 255, 0.95)'
           : 'rgba(165, 225, 248, 0.68)';
         const pct = Math.round((1 - this.weightPos) * 100);
-        ctx.fillText(`VALVE ${pct}%  ·  ${bpm} BPM`, cx, cy + baseR + 48);
+        const tag = syncedNow ? '  ·  SYNC LOCKED' : '';
+        ctx.fillText(`VALVE ${pct}%  ·  ${bpm} BPM${tag}`, cx, cy + baseR + 48);
       }
 
       ctx.restore();
@@ -650,9 +674,10 @@
       }
     }
 
-    update(dt, input) {
+    update(dt, input, platforms = []) {
       const cfg = CONFIG.PLAYER;
       const moveDir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+      const prevY = this.y;
 
       // Horizontal acceleration & smooth deceleration
       const accel = this.grounded ? cfg.GROUND_ACCEL : cfg.AIR_ACCEL;
@@ -690,8 +715,29 @@
       this.x += this.vx * dt;
       this.y += this.vy * dt;
 
+      // Check one-way platform collisions (elevated ledges & moving platform)
+      let landed = false;
+      const halfW = this.width * 0.5;
+      for (const plat of platforms) {
+        const withinX = this.x + halfW * 0.65 >= plat.x && this.x - halfW * 0.65 <= plat.x + plat.w;
+        const wasAbove = prevY <= plat.y + 8 + Math.max(0, -(plat.dy || 0));
+        const nowAtOrBelow = this.y >= plat.y - 2 && this.y <= plat.y + 22;
+        if (withinX && this.vy >= -20 && wasAbove && nowAtOrBelow) {
+          if (!this.grounded && this.vy > 140) {
+            this.squashX = 1.18;
+            this.squashY = 0.82;
+            this.spawnFrostPuff(6, 0.85);
+          }
+          this.y = plat.y;
+          this.vy = 0;
+          this.grounded = true;
+          landed = true;
+          break;
+        }
+      }
+
       // Floor collision
-      if (this.y >= this.groundY) {
+      if (!landed && this.y >= this.groundY) {
         if (!this.grounded && this.vy > 140) {
           this.squashX = 1.18;
           this.squashY = 0.82;
@@ -700,10 +746,15 @@
         this.y = this.groundY;
         this.vy = 0;
         this.grounded = true;
+        landed = true;
+      }
+
+      // Walk off edge -> airborne
+      if (!landed && this.grounded && this.y < this.groundY) {
+        this.grounded = false;
       }
 
       // Horizontal vault boundaries
-      const halfW = this.width * 0.5;
       if (this.x < cfg.LEFT_BOUND + halfW) {
         this.x = cfg.LEFT_BOUND + halfW;
         if (this.vx < 0) this.vx = 0;
@@ -866,6 +917,156 @@
   }
 
   // =========================================================================
+  // Level 1 Tutorial Puzzle (Moving Platform + Exit Portal)
+  // =========================================================================
+  class TutorialLevel {
+    constructor() {
+      this.exitLedge = { x: 840, y: 392, w: 244, h: 18, dy: 0 };
+      this.movingPlatform = {
+        x: 540,
+        y: 520,
+        w: 156,
+        h: 16,
+        minY: 392,
+        maxY: 536,
+        dy: 0,
+      };
+      this.exitPortal = { x: 996, y: 392, w: 54, h: 88 };
+      this.completionParticles = [];
+    }
+
+    reset() {
+      this.movingPlatform.y = 520;
+      this.movingPlatform.dy = 0;
+      this.completionParticles.length = 0;
+    }
+
+    getPlatforms() {
+      return [this.movingPlatform, this.exitLedge];
+    }
+
+    update(dt, beatPhase, synced) {
+      const prevY = this.movingPlatform.y;
+      // Sine wave tied directly to the metronome beat phase
+      const rawWave = (Math.sin(beatPhase * Math.PI) + 1) * 0.5;
+      // When synced, dwell softly near endpoints to reward alignment
+      const eased = synced ? rawWave * rawWave * (3 - 2 * rawWave) : rawWave;
+      this.movingPlatform.y = lerp(this.movingPlatform.maxY, this.movingPlatform.minY, eased);
+      this.movingPlatform.dy = this.movingPlatform.y - prevY;
+
+      for (let i = this.completionParticles.length - 1; i >= 0; i--) {
+        const p = this.completionParticles[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.life -= p.decay * dt;
+        if (p.life <= 0) this.completionParticles.splice(i, 1);
+      }
+    }
+
+    checkExit(player) {
+      const p = this.exitPortal;
+      const inX = player.x >= p.x - p.w * 0.55 && player.x <= p.x + p.w * 0.55;
+      const inY = player.y >= p.y - 30 && player.y <= p.y + 18;
+      return inX && inY;
+    }
+
+    spawnCompletionBurst() {
+      const p = this.exitPortal;
+      for (let i = 0; i < 28; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = randRange(70, 260);
+        this.completionParticles.push({
+          x: p.x,
+          y: p.y - 44,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 40,
+          r: randRange(2, 4.5),
+          life: 1,
+          decay: randRange(0.9, 1.8),
+        });
+      }
+    }
+
+    render(ctx, time, beatPulse, synced) {
+      ctx.save();
+
+      // 1. Vertical track rail behind the moving platform
+      const mp = this.movingPlatform;
+      const railX = mp.x + mp.w * 0.5;
+      ctx.strokeStyle = synced ? 'rgba(110, 255, 212, 0.28)' : 'rgba(104, 216, 255, 0.16)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.moveTo(railX, mp.minY - 8);
+      ctx.lineTo(railX, mp.maxY + 12);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 2. Elevated Exit Ledge
+      const ledge = this.exitLedge;
+      ctx.fillStyle = '#0d2236';
+      ctx.fillRect(ledge.x, ledge.y, ledge.w, ledge.h);
+      ctx.strokeStyle = `rgba(120, 224, 255, ${0.42 + beatPulse * 0.2})`;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(ledge.x, ledge.y, ledge.w, ledge.h);
+
+      // Ledge support strut
+      ctx.fillStyle = 'rgba(10, 24, 38, 0.72)';
+      ctx.fillRect(ledge.x + 28, ledge.y + ledge.h, 12, CONFIG.PLAYER.GROUND_Y - ledge.y - ledge.h);
+      ctx.fillRect(ledge.x + ledge.w - 40, ledge.y + ledge.h, 12, CONFIG.PLAYER.GROUND_Y - ledge.y - ledge.h);
+
+      // 3. Metronome-Controlled Moving Platform
+      const glowColor = synced ? '110, 255, 212' : '104, 216, 255';
+      ctx.fillStyle = '#112c44';
+      ctx.strokeStyle = `rgba(${glowColor}, ${0.55 + beatPulse * 0.35})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(mp.x, mp.y, mp.w, mp.h, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      // Platform top glowing strip
+      ctx.fillStyle = `rgba(${glowColor}, ${synced ? 0.85 : 0.45})`;
+      ctx.fillRect(mp.x + 16, mp.y + 2, mp.w - 32, 3);
+
+      // 4. Exit Portal
+      const ep = this.exitPortal;
+      const pulse = 0.5 + 0.5 * Math.sin(time * 3.4);
+      const pGrad = ctx.createRadialGradient(ep.x, ep.y - 44, 6, ep.x, ep.y - 44, 64);
+      pGrad.addColorStop(0, `rgba(125, 255, 220, ${0.42 + pulse * 0.22})`);
+      pGrad.addColorStop(0.55, `rgba(72, 200, 235, ${0.14 + pulse * 0.08})`);
+      pGrad.addColorStop(1, 'rgba(72, 200, 235, 0)');
+      ctx.fillStyle = pGrad;
+      ctx.beginPath();
+      ctx.arc(ep.x, ep.y - 44, 64, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(18, 52, 68, 0.72)';
+      ctx.strokeStyle = `rgba(125, 255, 220, ${0.72 + pulse * 0.28})`;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.roundRect(ep.x - ep.w * 0.5, ep.y - ep.h, ep.w, ep.h, [26, 26, 4, 4]);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = 'rgba(165, 255, 228, 0.9)';
+      ctx.fillText('EXIT', ep.x, ep.y - ep.h - 10);
+
+      // 5. Completion burst particles
+      for (const p of this.completionParticles) {
+        ctx.fillStyle = `rgba(155, 255, 228, ${p.life})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r * p.life, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+  }
+
+  // =========================================================================
   // Game Engine & State Management
   // =========================================================================
   class CryoMetronomeGame {
@@ -887,7 +1088,10 @@
 
       this.environment = new CryoVaultEnvironment(this.width, this.height);
       this.metronome = new MetronomeCore(this.width * 0.5, this.height * 0.44);
-      this.player = new Player(this.width * 0.5, CONFIG.PLAYER.GROUND_Y);
+      this.level = new TutorialLevel();
+      this.player = new Player(260, CONFIG.PLAYER.GROUND_Y);
+      this.currentLevel = 1;
+      this.transitionAlpha = 0;
 
       this.input = {
         left: false,
@@ -932,8 +1136,11 @@
         this.beatPhase = 0;
         this.beatCount = 0;
         this.lastBeatIndex = -1;
+        this.currentLevel = 1;
+        this.transitionAlpha = 0;
         this.player.reset();
         this.metronome.reset();
+        this.level.reset();
         this.input.jumpPressed = false;
       }
     }
@@ -963,6 +1170,8 @@
         e.preventDefault();
         if (this.state === GameState.TITLE || this.state === GameState.GAME_OVER) {
           this.setState(GameState.PLAYING);
+        } else if (this.state === GameState.LEVEL_COMPLETE) {
+          this.advanceLevel();
         } else if (this.state === GameState.PAUSED) {
           this.setState(GameState.PLAYING);
         } else if (this.state === GameState.PLAYING && key === ' ' && !e.repeat) {
@@ -1025,9 +1234,23 @@
 
       if (this.state === GameState.TITLE || this.state === GameState.GAME_OVER) {
         this.setState(GameState.PLAYING);
+      } else if (this.state === GameState.LEVEL_COMPLETE) {
+        this.advanceLevel();
       } else if (this.state === GameState.PAUSED) {
         this.setState(GameState.PLAYING);
       }
+    }
+
+    advanceLevel() {
+      this.currentLevel += 1;
+      this.beatCount = 0;
+      this.beatPhase = 0;
+      this.lastBeatIndex = -1;
+      this.player.reset();
+      this.metronome.reset();
+      this.level.reset();
+      this.transitionAlpha = 1;
+      this.setState(GameState.PLAYING);
     }
 
     handlePointerMove(e) {
@@ -1064,11 +1287,22 @@
           }
         }
 
+        const synced = this.metronome.isSynced();
+        this.level.update(dt, this.beatPhase, synced);
+
         if (this.state === GameState.PLAYING) {
-          this.player.update(dt, this.input);
+          this.player.update(dt, this.input, this.level.getPlatforms());
+          if (this.level.checkExit(this.player)) {
+            this.level.spawnCompletionBurst();
+            this.setState(GameState.LEVEL_COMPLETE);
+          }
         } else if (this.state === GameState.TITLE) {
           this.player.animTime += dt * 2.8;
         }
+      }
+
+      if (this.transitionAlpha > 0) {
+        this.transitionAlpha = Math.max(0, this.transitionAlpha - dt * 1.4);
       }
 
       // Exponential pulse decay for crisp metronome breathing
@@ -1089,7 +1323,10 @@
       // Central metronome anchor
       this.metronome.render(ctx, this.beatPhase, this.beatPulse, this.state);
 
-      // Player character on the vault floor
+      // Level 1 moving platform, exit ledge & portal
+      this.level.render(ctx, this.elapsedTime, this.beatPulse, this.metronome.isSynced());
+
+      // Player character on the vault floor / platforms
       this.player.render(ctx, this.beatPulse);
 
       // HUD chrome
@@ -1100,8 +1337,16 @@
         this.renderTitleOverlay(ctx, cx, h);
       } else if (this.state === GameState.PAUSED) {
         this.renderPausedOverlay(ctx, cx, h * 0.5);
+      } else if (this.state === GameState.LEVEL_COMPLETE) {
+        this.renderLevelCompleteOverlay(ctx, cx, h * 0.5);
       } else if (this.state === GameState.GAME_OVER) {
         this.renderGameOverOverlay(ctx, cx, h * 0.5);
+      }
+
+      // Smooth fade-in transition between levels
+      if (this.transitionAlpha > 0) {
+        ctx.fillStyle = `rgba(3, 8, 16, ${this.transitionAlpha})`;
+        ctx.fillRect(0, 0, w, h);
       }
     }
 
@@ -1113,9 +1358,23 @@
       // Top-left vault telemetry
       ctx.textAlign = 'left';
       ctx.fillStyle = CONFIG.COLORS.textMuted;
-      ctx.fillText('SECTOR // G1067-CRYO', 28, 22);
+      ctx.fillText(`SECTOR // G1067-RM${String(this.currentLevel).padStart(2, '0')}`, 28, 22);
       ctx.fillStyle = 'rgba(130, 222, 255, 0.85)';
       ctx.fillText('TEMP  -196.4 °C', 28, 40);
+
+      // Subtle tutorial instruction banner during active play
+      if (this.state === GameState.PLAYING) {
+        ctx.textAlign = 'center';
+        const synced = this.metronome.isSynced();
+        ctx.fillStyle = synced ? 'rgba(120, 255, 214, 0.88)' : 'rgba(182, 226, 245, 0.72)';
+        ctx.fillText(
+          synced
+            ? 'SYNC LOCKED — RIDE THE PLATFORM TO THE EXIT PORTAL'
+            : 'DRAG VALVE [Q/E] INTO THE MINT BAND TO SYNC THE PLATFORM',
+          w * 0.5,
+          28
+        );
+      }
 
       // Top-right state & BPM telemetry
       ctx.textAlign = 'right';
@@ -1170,6 +1429,29 @@
       ctx.font = '13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
       ctx.fillStyle = CONFIG.COLORS.textMuted;
       ctx.fillText('PRESS [P] / [ESC] / [SPACE] TO RESUME   ·   [R] TITLE', cx, cy + 24);
+      ctx.restore();
+    }
+
+    renderLevelCompleteOverlay(ctx, cx, cy) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(3, 8, 16, 0.56)';
+      ctx.fillRect(0, 0, this.width, this.height);
+
+      ctx.textAlign = 'center';
+      ctx.font = '700 34px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = '#8dffe0';
+      ctx.shadowColor = 'rgba(110, 255, 212, 0.45)';
+      ctx.shadowBlur = 18;
+      ctx.fillText(`ROOM ${String(this.currentLevel).padStart(2, '0')} COMPLETE`, cx, cy - 22);
+      ctx.shadowBlur = 0;
+
+      ctx.font = '14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = 'rgba(210, 248, 255, 0.88)';
+      ctx.fillText(`CYCLES ${String(this.beatCount).padStart(4, '0')}   ·   CADENCE ${Math.round(this.metronome.getBPM())} BPM`, cx, cy + 12);
+
+      ctx.font = '13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = CONFIG.COLORS.textMuted;
+      ctx.fillText('PRESS [SPACE] / [ENTER] OR CLICK FOR NEXT SECTOR', cx, cy + 44);
       ctx.restore();
     }
 
