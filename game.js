@@ -1572,6 +1572,97 @@
   }
 
   // =========================================================================
+  // Periodic EMP Pulse Wave System (cooldown -> warning -> active)
+  // =========================================================================
+  class EMPPulseSystem {
+    constructor(width, height) {
+      this.width = width;
+      this.height = height;
+      this.cooldownDuration = 5.2;
+      this.warningDuration = 1.6;
+      this.waveSpeed = 980;
+      this.reset();
+    }
+
+    reset() {
+      this.state = 'cooldown'; // 'cooldown' | 'warning' | 'active'
+      this.timer = 0;
+      this.waveX = -80;
+    }
+
+    update(dt) {
+      this.timer += dt;
+      if (this.state === 'cooldown') {
+        if (this.timer >= this.cooldownDuration) {
+          this.state = 'warning';
+          this.timer = 0;
+        }
+      } else if (this.state === 'warning') {
+        if (this.timer >= this.warningDuration) {
+          this.state = 'active';
+          this.timer = 0;
+          this.waveX = 160;
+        }
+      } else if (this.state === 'active') {
+        this.waveX += this.waveSpeed * dt;
+        if (this.waveX > this.width + 120) {
+          this.state = 'cooldown';
+          this.timer = 0;
+        }
+      }
+    }
+
+    render(ctx) {
+      if (this.state === 'cooldown') return;
+      ctx.save();
+
+      if (this.state === 'warning') {
+        const flash = 0.5 + 0.5 * Math.sin(this.timer * 18);
+        const remain = 1 - clamp(this.timer / this.warningDuration, 0, 1);
+
+        // Flashing amber/violet edge warning glow
+        ctx.strokeStyle = `rgba(255, 165, 95, ${0.22 + flash * 0.45})`;
+        ctx.lineWidth = 6;
+        ctx.strokeRect(4, 4, this.width - 8, this.height - 8);
+
+        // Top warning indicator pill
+        const bw = 200;
+        const bx = (this.width - bw) * 0.5;
+        const by = 52;
+        ctx.fillStyle = 'rgba(24, 10, 8, 0.72)';
+        ctx.fillRect(bx, by, bw, 18);
+        ctx.fillStyle = `rgba(255, 170, 100, ${0.65 + flash * 0.35})`;
+        ctx.fillRect(bx, by + 14, bw * remain, 4);
+
+        ctx.textAlign = 'center';
+        ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = `rgba(255, 220, 185, ${0.75 + flash * 0.25})`;
+        ctx.fillText('EMP WAVE IMMINENT', this.width * 0.5, by + 11);
+      } else if (this.state === 'active') {
+        // Sweeping EMP energy wave
+        const wx = this.waveX;
+        const grad = ctx.createLinearGradient(wx - 90, 0, wx + 40, 0);
+        grad.addColorStop(0, 'rgba(130, 185, 255, 0)');
+        grad.addColorStop(0.65, 'rgba(165, 120, 255, 0.38)');
+        grad.addColorStop(0.88, 'rgba(220, 240, 255, 0.85)');
+        grad.addColorStop(1, 'rgba(140, 220, 255, 0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(wx - 90, 0, 130, this.height);
+
+        // Bright core line
+        ctx.strokeStyle = 'rgba(235, 248, 255, 0.92)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(wx, 0);
+        ctx.lineTo(wx, this.height);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+  }
+
+  // =========================================================================
   // Game Engine & State Management
   // =========================================================================
   class CryoMetronomeGame {
@@ -1592,6 +1683,7 @@
       this.rafId = null;
 
       this.environment = new CryoVaultEnvironment(this.width, this.height);
+      this.emp = new EMPPulseSystem(this.width, this.height);
       this.metronome = new MetronomeCore(this.width * 0.5, this.height * 0.44, 'VALVE', 1);
       this.metronomeA = new MetronomeCore(430, 198, 'VALVE A', 0.68);
       this.metronomeB = new MetronomeCore(850, 198, 'VALVE B', 0.68);
@@ -1885,6 +1977,9 @@
         }
 
         if (this.state === GameState.PLAYING) {
+          if (this.currentLevel >= 2) {
+            this.emp.update(dt);
+          }
           this.player.update(dt, this.input, this.level.getPlatforms());
           if (this.level.checkHazard && this.level.checkHazard(this.player)) {
             this.player.spawnFrostPuff(16, 1.3);
@@ -1935,6 +2030,11 @@
 
       // Player character on the vault floor / platforms
       this.player.render(ctx, this.beatPulse);
+
+      // Periodic EMP pulse wave & warning overlay
+      if (this.currentLevel >= 2) {
+        this.emp.render(ctx);
+      }
 
       // HUD chrome
       this.renderHUD(ctx, w, h);
