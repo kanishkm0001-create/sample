@@ -1,0 +1,714 @@
+(() => {
+  'use strict';
+
+  // =========================================================================
+  // Configuration & Constants
+  // =========================================================================
+  const CONFIG = {
+    VIRTUAL_WIDTH: 1280,
+    VIRTUAL_HEIGHT: 720,
+    MAX_DT: 0.05,
+    BPM: 84, // Base ambient cryo-metronome pulse for Phase 1 foundation
+    FROST_COUNT: 72,
+    MIST_COUNT: 18,
+    COLORS: {
+      voidTop: '#030810',
+      vaultMid: '#071422',
+      vaultLow: '#040b14',
+      cyan: '#68d8ff',
+      cyanBright: '#c9f3ff',
+      cyanDim: 'rgba(104, 216, 255, 0.22)',
+      steelDark: '#0b1826',
+      steelMid: '#12263a',
+      steelEdge: 'rgba(130, 218, 255, 0.16)',
+      amberWarn: '#ffb86b',
+      textPrimary: '#e4f7ff',
+      textMuted: 'rgba(182, 226, 245, 0.62)',
+    },
+  };
+
+  const GameState = Object.freeze({
+    TITLE: 'TITLE',
+    PLAYING: 'PLAYING',
+    PAUSED: 'PAUSED',
+    GAME_OVER: 'GAME_OVER',
+  });
+
+  // =========================================================================
+  // Utility Helpers
+  // =========================================================================
+  function clamp(v, min, max) {
+    return Math.max(min, Math.min(max, v));
+  }
+
+  function lerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+
+  function randRange(min, max) {
+    return min + Math.random() * (max - min);
+  }
+
+  // =========================================================================
+  // Ambient Particles (Frost Crystals & Rising Cryo Mist)
+  // =========================================================================
+  class FrostField {
+    constructor(width, height) {
+      this.width = width;
+      this.height = height;
+      this.flakes = [];
+      this.mists = [];
+      this.init();
+    }
+
+    init() {
+      this.flakes.length = 0;
+      for (let i = 0; i < CONFIG.FROST_COUNT; i++) {
+        this.flakes.push(this.createFlake(true));
+      }
+
+      this.mists.length = 0;
+      for (let i = 0; i < CONFIG.MIST_COUNT; i++) {
+        this.mists.push(this.createMist(true));
+      }
+    }
+
+    createFlake(randomY = false) {
+      const depth = randRange(0.25, 1.0);
+      return {
+        x: randRange(0, this.width),
+        y: randomY ? randRange(0, this.height) : -10,
+        r: lerp(0.9, 2.5, depth),
+        vx: randRange(-14, 14) * depth,
+        vy: lerp(14, 42, depth),
+        alpha: lerp(0.12, 0.55, depth),
+        twinklePhase: randRange(0, Math.PI * 2),
+        twinkleSpeed: randRange(1.2, 3.2),
+      };
+    }
+
+    createMist(randomY = false) {
+      return {
+        x: randRange(60, this.width - 60),
+        y: randomY ? randRange(this.height * 0.58, this.height * 0.98) : this.height + 60,
+        radius: randRange(90, 210),
+        vx: randRange(-18, 18),
+        vy: randRange(-10, -22),
+        alpha: randRange(0.025, 0.06),
+        life: randRange(0, 1),
+      };
+    }
+
+    update(dt, time, intensity = 1) {
+      for (const f of this.flakes) {
+        f.x += (f.vx + Math.sin(time * 0.7 + f.twinklePhase) * 8) * dt * intensity;
+        f.y += f.vy * dt * intensity;
+        if (f.y > this.height + 12) {
+          Object.assign(f, this.createFlake(false));
+        }
+        if (f.x < -12) f.x = this.width + 12;
+        if (f.x > this.width + 12) f.x = -12;
+      }
+
+      for (const m of this.mists) {
+        m.x += m.vx * dt * intensity;
+        m.y += m.vy * dt * intensity;
+        m.life += dt * 0.08 * intensity;
+        if (m.y < this.height * 0.45 || m.life > 1) {
+          Object.assign(m, this.createMist(false));
+          m.life = 0;
+        }
+      }
+    }
+
+    renderMist(ctx) {
+      for (const m of this.mists) {
+        const fade = Math.sin(m.life * Math.PI);
+        const a = m.alpha * fade;
+        if (a <= 0.001) continue;
+        const grad = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, m.radius);
+        grad.addColorStop(0, `rgba(125, 225, 255, ${a})`);
+        grad.addColorStop(0.55, `rgba(70, 165, 220, ${a * 0.45})`);
+        grad.addColorStop(1, 'rgba(20, 60, 100, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, m.radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    renderFlakes(ctx, time) {
+      for (const f of this.flakes) {
+        const twinkle = 0.72 + 0.28 * Math.sin(time * f.twinkleSpeed + f.twinklePhase);
+        ctx.fillStyle = `rgba(205, 244, 255, ${f.alpha * twinkle})`;
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // =========================================================================
+  // Cryogenic Vault Environment Renderer
+  // =========================================================================
+  class CryoVaultEnvironment {
+    constructor(width, height) {
+      this.width = width;
+      this.height = height;
+      this.frost = new FrostField(width, height);
+    }
+
+    update(dt, time, state) {
+      const motionScale = state === GameState.PAUSED ? 0.12 : state === GameState.PLAYING ? 1.15 : 0.8;
+      this.frost.update(dt, time, motionScale);
+    }
+
+    render(ctx, time, pulse) {
+      const w = this.width;
+      const h = this.height;
+      const cx = w * 0.5;
+      const cy = h * 0.48;
+
+      // 1. Deep chamber backdrop gradient
+      const bg = ctx.createLinearGradient(0, 0, 0, h);
+      bg.addColorStop(0, CONFIG.COLORS.voidTop);
+      bg.addColorStop(0.46, CONFIG.COLORS.vaultMid);
+      bg.addColorStop(0.76, '#06111c');
+      bg.addColorStop(1, CONFIG.COLORS.vaultLow);
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+
+      // 2. Central atmospheric core glow driven by ambient cryo pulse
+      const coreGlow = ctx.createRadialGradient(cx, cy - 20, 40, cx, cy, 460 + pulse * 45);
+      coreGlow.addColorStop(0, `rgba(92, 214, 255, ${0.13 + pulse * 0.09})`);
+      coreGlow.addColorStop(0.45, `rgba(34, 118, 178, ${0.06 + pulse * 0.04})`);
+      coreGlow.addColorStop(1, 'rgba(3, 8, 16, 0)');
+      ctx.fillStyle = coreGlow;
+      ctx.fillRect(0, 0, w, h);
+
+      // 3. Overhead frosted light shafts
+      this.renderLightShafts(ctx, cx, h, pulse);
+
+      // 4. Distant vault bulkhead ribs
+      this.renderBulkhead(ctx, w, h, cx, pulse);
+
+      // 5. Flanking cryo-stasis pillars
+      this.renderPillars(ctx, w, h, pulse);
+
+      // 6. Perspective cryogenic floor grid
+      this.renderFloor(ctx, w, h, cx, pulse);
+
+      // 7. Ambient rising mist & falling frost crystals
+      this.frost.renderMist(ctx);
+      this.frost.renderFlakes(ctx, time);
+
+      // 8. Central cryo chamber dais & metronome anchor ring
+      this.renderCentralDais(ctx, cx, h * 0.68, pulse);
+
+      // 9. Subtle vignette framing
+      const vig = ctx.createRadialGradient(cx, h * 0.5, w * 0.28, cx, h * 0.5, w * 0.68);
+      vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      vig.addColorStop(1, 'rgba(1, 4, 8, 0.72)');
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    renderLightShafts(ctx, cx, h, pulse) {
+      ctx.save();
+      const alpha = 0.045 + pulse * 0.025;
+      const shafts = [
+        { topW: 120, botW: 420, offset: 0, mult: 1.0 },
+        { topW: 60, botW: 210, offset: -290, mult: 0.55 },
+        { topW: 60, botW: 210, offset: 290, mult: 0.55 },
+      ];
+      for (const s of shafts) {
+        const g = ctx.createLinearGradient(0, 0, 0, h * 0.78);
+        g.addColorStop(0, `rgba(145, 232, 255, ${alpha * s.mult})`);
+        g.addColorStop(0.7, `rgba(72, 175, 230, ${alpha * 0.25 * s.mult})`);
+        g.addColorStop(1, 'rgba(72, 175, 230, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(cx + s.offset - s.topW * 0.5, 0);
+        ctx.lineTo(cx + s.offset + s.topW * 0.5, 0);
+        ctx.lineTo(cx + s.offset + s.botW * 0.5, h * 0.78);
+        ctx.lineTo(cx + s.offset - s.botW * 0.5, h * 0.78);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    renderBulkhead(ctx, w, h, cx, pulse) {
+      ctx.save();
+      const horizonY = h * 0.56;
+
+      // Arched rear vault door silhouette
+      ctx.strokeStyle = `rgba(104, 216, 255, ${0.12 + pulse * 0.06})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, horizonY - 60, 290, Math.PI, 0, false);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(104, 216, 255, 0.07)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(cx, horizonY - 60, 325, Math.PI, 0, false);
+      ctx.stroke();
+
+      // Overhead ceiling cooling conduits
+      ctx.strokeStyle = 'rgba(16, 38, 58, 0.9)';
+      ctx.lineWidth = 14;
+      ctx.beginPath();
+      ctx.moveTo(0, 48);
+      ctx.lineTo(w, 48);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(104, 216, 255, 0.12)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, 55);
+      ctx.lineTo(w, 55);
+      ctx.stroke();
+
+      // Horizontal bulkhead structural seams
+      ctx.strokeStyle = 'rgba(120, 200, 240, 0.06)';
+      ctx.lineWidth = 1;
+      for (let i = 1; i <= 3; i++) {
+        const y = horizonY - i * 95;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    renderPillars(ctx, w, h, pulse) {
+      const pillars = [
+        { x: 110, width: 74, glowSide: 1 },
+        { x: 255, width: 42, glowSide: 1 },
+        { x: w - 297, width: 42, glowSide: -1 },
+        { x: w - 184, width: 74, glowSide: -1 },
+      ];
+
+      ctx.save();
+      for (const p of pillars) {
+        const grad = ctx.createLinearGradient(p.x, 0, p.x + p.width, 0);
+        if (p.glowSide === 1) {
+          grad.addColorStop(0, '#07111b');
+          grad.addColorStop(0.75, '#0d2033');
+          grad.addColorStop(1, '#14314a');
+        } else {
+          grad.addColorStop(0, '#14314a');
+          grad.addColorStop(0.25, '#0d2033');
+          grad.addColorStop(1, '#07111b');
+        }
+        ctx.fillStyle = grad;
+        ctx.fillRect(p.x, 56, p.width, h * 0.62);
+
+        // Cryo indicator strip on inner edge
+        const stripX = p.glowSide === 1 ? p.x + p.width - 5 : p.x + 2;
+        const stripAlpha = 0.28 + pulse * 0.32;
+        ctx.fillStyle = `rgba(104, 216, 255, ${stripAlpha})`;
+        ctx.fillRect(stripX, 128, 3, h * 0.42);
+
+        // Pillar base cap
+        ctx.fillStyle = '#0a1826';
+        ctx.fillRect(p.x - 6, h * 0.64, p.width + 12, 18);
+        ctx.strokeStyle = 'rgba(104, 216, 255, 0.14)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(p.x - 6, h * 0.64, p.width + 12, 18);
+      }
+      ctx.restore();
+    }
+
+    renderFloor(ctx, w, h, cx, pulse) {
+      const horizonY = h * 0.56;
+      ctx.save();
+
+      // Floor plane gradient
+      const floorGrad = ctx.createLinearGradient(0, horizonY, 0, h);
+      floorGrad.addColorStop(0, '#050d17');
+      floorGrad.addColorStop(0.35, '#071523');
+      floorGrad.addColorStop(1, '#030810');
+      ctx.fillStyle = floorGrad;
+      ctx.fillRect(0, horizonY, w, h - horizonY);
+
+      // Horizon seam
+      ctx.strokeStyle = `rgba(110, 218, 255, ${0.2 + pulse * 0.14})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, horizonY);
+      ctx.lineTo(w, horizonY);
+      ctx.stroke();
+
+      // Perspective radiating lines
+      ctx.strokeStyle = 'rgba(92, 198, 255, 0.08)';
+      ctx.lineWidth = 1;
+      const rays = 12;
+      for (let i = -rays; i <= rays; i++) {
+        const bottomX = cx + i * 110;
+        const topX = cx + i * 24;
+        ctx.beginPath();
+        ctx.moveTo(topX, horizonY);
+        ctx.lineTo(bottomX, h);
+        ctx.stroke();
+      }
+
+      // Perspective horizontal depth lines
+      for (let i = 1; i <= 7; i++) {
+        const t = i / 7;
+        const y = horizonY + t * t * (h - horizonY);
+        ctx.strokeStyle = `rgba(92, 198, 255, ${0.04 + t * 0.07})`;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    renderCentralDais(ctx, cx, cy, pulse) {
+      ctx.save();
+      // Outer metallic platform ellipse
+      ctx.fillStyle = '#081726';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + 16, 250, 44, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = `rgba(112, 220, 255, ${0.2 + pulse * 0.25})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + 10, 232, 38, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Inner cryo vent glow ring
+      ctx.strokeStyle = `rgba(155, 240, 255, ${0.14 + pulse * 0.34})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + 10, 150, 24, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // =========================================================================
+  // Minimal Cryo Metronome Visual (Phase 1 Anchor)
+  // =========================================================================
+  class MetronomeCore {
+    render(ctx, cx, cy, beatPhase, pulse, state) {
+      ctx.save();
+      const baseR = 112;
+      const ringAlpha = state === GameState.PAUSED ? 0.25 : 0.42 + pulse * 0.45;
+
+      // Outer faint guide ring
+      ctx.strokeStyle = 'rgba(110, 218, 255, 0.14)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, baseR + 28, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Main pulsing cryo ring
+      ctx.strokeStyle = `rgba(128, 228, 255, ${ringAlpha})`;
+      ctx.lineWidth = 2.5 + pulse * 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, baseR + pulse * 8, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // 4 cardinal calibration ticks
+      ctx.strokeStyle = `rgba(195, 244, 255, ${0.4 + pulse * 0.4})`;
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 4; i++) {
+        const angle = (i * Math.PI) / 2;
+        const inner = baseR + 18;
+        const outer = baseR + 34;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(angle) * inner, cy + Math.sin(angle) * inner);
+        ctx.lineTo(cx + Math.cos(angle) * outer, cy + Math.sin(angle) * outer);
+        ctx.stroke();
+      }
+
+      // Sweeping pendulum arm synced to BPM
+      const swingAngle = Math.sin(beatPhase * Math.PI) * 0.72;
+      const armLen = 96;
+      const tipX = cx + Math.sin(swingAngle) * armLen;
+      const tipY = cy - Math.cos(swingAngle) * armLen;
+
+      ctx.strokeStyle = `rgba(180, 240, 255, ${0.55 + pulse * 0.35})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy + 12);
+      ctx.lineTo(tipX, tipY);
+      ctx.stroke();
+
+      // Pendulum tip glow node
+      const nodeGlow = ctx.createRadialGradient(tipX, tipY, 0, tipX, tipY, 22 + pulse * 10);
+      nodeGlow.addColorStop(0, `rgba(215, 250, 255, ${0.85 + pulse * 0.15})`);
+      nodeGlow.addColorStop(0.4, `rgba(92, 214, 255, ${0.35 + pulse * 0.3})`);
+      nodeGlow.addColorStop(1, 'rgba(92, 214, 255, 0)');
+      ctx.fillStyle = nodeGlow;
+      ctx.beginPath();
+      ctx.arc(tipX, tipY, 22 + pulse * 10, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#e8fbff';
+      ctx.beginPath();
+      ctx.arc(tipX, tipY, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Pivot core
+      ctx.fillStyle = '#091a2b';
+      ctx.strokeStyle = `rgba(128, 228, 255, ${0.6 + pulse * 0.35})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy + 12, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.restore();
+    }
+  }
+
+  // =========================================================================
+  // Game Engine & State Management
+  // =========================================================================
+  class CryoMetronomeGame {
+    constructor(canvas) {
+      this.canvas = canvas;
+      this.ctx = canvas.getContext('2d');
+      this.width = CONFIG.VIRTUAL_WIDTH;
+      this.height = CONFIG.VIRTUAL_HEIGHT;
+
+      this.state = GameState.TITLE;
+      this.elapsedTime = 0;
+      this.beatPhase = 0;
+      this.beatPulse = 0;
+      this.beatCount = 0;
+      this.lastBeatIndex = -1;
+      this.lastTimestamp = 0;
+      this.fps = 60;
+      this.rafId = null;
+
+      this.environment = new CryoVaultEnvironment(this.width, this.height);
+      this.metronome = new MetronomeCore();
+
+      this.handleResize = this.handleResize.bind(this);
+      this.handleKeyDown = this.handleKeyDown.bind(this);
+      this.handlePointerDown = this.handlePointerDown.bind(this);
+      this.loop = this.loop.bind(this);
+
+      this.init();
+    }
+
+    init() {
+      this.handleResize();
+      window.addEventListener('resize', this.handleResize);
+      window.addEventListener('keydown', this.handleKeyDown);
+      this.canvas.addEventListener('pointerdown', this.handlePointerDown);
+      this.lastTimestamp = performance.now();
+      this.rafId = requestAnimationFrame(this.loop);
+    }
+
+    setState(nextState) {
+      if (this.state === nextState) return;
+      this.state = nextState;
+
+      if (nextState === GameState.PLAYING && this.beatCount === 0) {
+        this.beatPhase = 0;
+        this.lastBeatIndex = -1;
+      }
+      if (nextState === GameState.TITLE) {
+        this.beatPhase = 0;
+        this.beatCount = 0;
+        this.lastBeatIndex = -1;
+      }
+    }
+
+    handleResize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      this.canvas.width = Math.round(this.width * dpr);
+      this.canvas.height = Math.round(this.height * dpr);
+      this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    handleKeyDown(e) {
+      const key = e.key.toLowerCase();
+      if (key === ' ' || key === 'enter') {
+        e.preventDefault();
+        if (this.state === GameState.TITLE || this.state === GameState.GAME_OVER) {
+          this.setState(GameState.PLAYING);
+        } else if (this.state === GameState.PAUSED) {
+          this.setState(GameState.PLAYING);
+        }
+      } else if (key === 'p' || key === 'escape') {
+        e.preventDefault();
+        if (this.state === GameState.PLAYING) {
+          this.setState(GameState.PAUSED);
+        } else if (this.state === GameState.PAUSED) {
+          this.setState(GameState.PLAYING);
+        }
+      } else if (key === 'r') {
+        e.preventDefault();
+        this.beatCount = 0;
+        this.beatPhase = 0;
+        this.lastBeatIndex = -1;
+        this.setState(GameState.TITLE);
+      }
+    }
+
+    handlePointerDown() {
+      if (this.state === GameState.TITLE || this.state === GameState.GAME_OVER) {
+        this.setState(GameState.PLAYING);
+      } else if (this.state === GameState.PAUSED) {
+        this.setState(GameState.PLAYING);
+      }
+    }
+
+    update(dt) {
+      if (this.state !== GameState.PAUSED) {
+        this.elapsedTime += dt;
+        const beatsPerSec = CONFIG.BPM / 60;
+        this.beatPhase += dt * beatsPerSec;
+
+        const currentBeatIndex = Math.floor(this.beatPhase);
+        if (currentBeatIndex > this.lastBeatIndex) {
+          this.lastBeatIndex = currentBeatIndex;
+          this.beatPulse = 1;
+          if (this.state === GameState.PLAYING) {
+            this.beatCount += 1;
+          }
+        }
+      }
+
+      // Exponential pulse decay for crisp metronome breathing
+      this.beatPulse *= Math.exp(-5.8 * dt);
+      this.environment.update(dt, this.elapsedTime, this.state);
+    }
+
+    render() {
+      const ctx = this.ctx;
+      const w = this.width;
+      const h = this.height;
+      const cx = w * 0.5;
+      const cy = h * 0.44;
+
+      // Background cryogenic vault environment
+      this.environment.render(ctx, this.elapsedTime, this.beatPulse);
+
+      // Central metronome anchor
+      this.metronome.render(ctx, cx, cy, this.beatPhase, this.beatPulse, this.state);
+
+      // HUD chrome
+      this.renderHUD(ctx, w, h);
+
+      // State-specific overlays
+      if (this.state === GameState.TITLE) {
+        this.renderTitleOverlay(ctx, cx, h);
+      } else if (this.state === GameState.PAUSED) {
+        this.renderPausedOverlay(ctx, cx, h * 0.5);
+      } else if (this.state === GameState.GAME_OVER) {
+        this.renderGameOverOverlay(ctx, cx, h * 0.5);
+      }
+    }
+
+    renderHUD(ctx, w, h) {
+      ctx.save();
+      ctx.font = '12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.textBaseline = 'top';
+
+      // Top-left vault telemetry
+      ctx.textAlign = 'left';
+      ctx.fillStyle = CONFIG.COLORS.textMuted;
+      ctx.fillText('SECTOR // G1067-CRYO', 28, 22);
+      ctx.fillStyle = 'rgba(130, 222, 255, 0.85)';
+      ctx.fillText('TEMP  -196.4 °C', 28, 40);
+
+      // Top-right state & BPM telemetry
+      ctx.textAlign = 'right';
+      ctx.fillStyle = CONFIG.COLORS.textMuted;
+      ctx.fillText(`STATE // ${this.state}`, w - 28, 22);
+      ctx.fillStyle = 'rgba(130, 222, 255, 0.85)';
+      ctx.fillText(`${CONFIG.BPM} BPM  |  ${Math.round(this.fps)} FPS`, w - 28, 40);
+
+      // Subtle bottom control hint during active play
+      if (this.state === GameState.PLAYING) {
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(182, 226, 245, 0.52)';
+        ctx.fillText(`CYCLE ${String(this.beatCount).padStart(4, '0')}   ·   [P] PAUSE   ·   [R] RESET`, w * 0.5, h - 34);
+      }
+
+      ctx.restore();
+    }
+
+    renderTitleOverlay(ctx, cx, h) {
+      ctx.save();
+      ctx.textAlign = 'center';
+
+      // Subtle title band positioned cleanly below the central dais
+      ctx.font = '700 42px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = CONFIG.COLORS.textPrimary;
+      ctx.shadowColor = 'rgba(104, 216, 255, 0.45)';
+      ctx.shadowBlur = 18;
+      ctx.fillText('G1067: CRYO METRONOME', cx, h * 0.81);
+      ctx.shadowBlur = 0;
+
+      ctx.font = '14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = 'rgba(182, 226, 245, 0.72)';
+      ctx.fillText('PRESS [SPACE] / [ENTER] OR CLICK TO INITIALIZE', cx, h * 0.875);
+
+      ctx.restore();
+    }
+
+    renderPausedOverlay(ctx, cx, cy) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(3, 8, 16, 0.58)';
+      ctx.fillRect(0, 0, this.width, this.height);
+
+      ctx.textAlign = 'center';
+      ctx.font = '700 32px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = CONFIG.COLORS.textPrimary;
+      ctx.fillText('SYSTEM PAUSED', cx, cy - 12);
+
+      ctx.font = '13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = CONFIG.COLORS.textMuted;
+      ctx.fillText('PRESS [P] / [ESC] / [SPACE] TO RESUME   ·   [R] TITLE', cx, cy + 24);
+      ctx.restore();
+    }
+
+    renderGameOverOverlay(ctx, cx, cy) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(3, 8, 16, 0.66)';
+      ctx.fillRect(0, 0, this.width, this.height);
+
+      ctx.textAlign = 'center';
+      ctx.font = '700 34px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = CONFIG.COLORS.amberWarn;
+      ctx.fillText('STASIS DESYNC', cx, cy - 12);
+
+      ctx.font = '13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = CONFIG.COLORS.textMuted;
+      ctx.fillText('PRESS [SPACE] / [ENTER] TO RESTART', cx, cy + 24);
+      ctx.restore();
+    }
+
+    loop(timestamp) {
+      const rawDt = (timestamp - this.lastTimestamp) / 1000;
+      this.lastTimestamp = timestamp;
+      const dt = clamp(rawDt, 0, CONFIG.MAX_DT);
+
+      if (rawDt > 0) {
+        this.fps = lerp(this.fps, 1 / rawDt, 0.08);
+      }
+
+      this.update(dt);
+      this.render();
+      this.rafId = requestAnimationFrame(this.loop);
+    }
+  }
+
+  // Bootstrap once DOM is ready
+  const canvas = document.getElementById('gameCanvas');
+  if (canvas) {
+    window.__CRYO_METRONOME__ = new CryoMetronomeGame(canvas);
+  }
+})();
