@@ -1610,6 +1610,59 @@
       this.frostBridges[1].timer = 1.1;
       this.frostBridges[2].timer = 0.6;
     }
+
+    render(ctx, time, beatPulse, synced) {
+      // Visually impressive Central Cryogenic Machine behind the split lanes
+      ctx.save();
+      const cx = 640;
+      const cy = 316;
+      const coreColor = synced ? '115, 255, 214' : '92, 214, 255';
+
+      // Outer containment glow
+      const halo = ctx.createRadialGradient(cx, cy, 18, cx, cy, 190 + beatPulse * 24);
+      halo.addColorStop(0, `rgba(${coreColor}, ${0.22 + beatPulse * 0.14})`);
+      halo.addColorStop(0.55, `rgba(${coreColor}, 0.06)`);
+      halo.addColorStop(1, 'rgba(3, 8, 16, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 190 + beatPulse * 24, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Vertical liquid-nitrogen core column
+      ctx.fillStyle = `rgba(${coreColor}, ${0.14 + beatPulse * 0.1})`;
+      ctx.fillRect(cx - 18, 96, 36, 446);
+      ctx.strokeStyle = `rgba(${coreColor}, ${0.38 + beatPulse * 0.25})`;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(cx - 18, 96, 36, 446);
+
+      // Rotating concentric cryo-containment rings
+      for (let i = 0; i < 2; i++) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(time * (i === 0 ? 0.55 : -0.8) * (synced ? 1.4 : 1));
+        ctx.strokeStyle = `rgba(${coreColor}, ${0.32 + beatPulse * 0.25})`;
+        ctx.lineWidth = i === 0 ? 3 : 2;
+        ctx.setLineDash(i === 0 ? [24, 14] : [12, 10]);
+        ctx.beginPath();
+        ctx.arc(0, 0, i === 0 ? 86 : 56, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
+      // Horizontal branching exhaust conduits toward split lanes
+      ctx.strokeStyle = `rgba(${coreColor}, 0.2)`;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(cx - 18, 296);
+      ctx.lineTo(420, 296);
+      ctx.moveTo(cx + 18, 344);
+      ctx.lineTo(820, 344);
+      ctx.stroke();
+      ctx.restore();
+
+      super.render(ctx, time, beatPulse, synced);
+    }
   }
 
   // =========================================================================
