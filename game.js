@@ -1361,6 +1361,8 @@
       this.player = new Player(this.level.spawnX, this.level.spawnY);
       this.syncMetronomesForLevel();
       this.transitionAlpha = 0;
+      this.wasDualSynced = false;
+      this.syncBurst = 0;
 
       this.input = {
         left: false,
@@ -1606,15 +1608,27 @@
 
         if (this.currentLevel === 2) {
           this.metronomeB.step(dt);
+          const syncA = this.metronomeA.isSynced();
+          const syncB = this.metronomeB.isSynced();
+          const dualSynced = syncA && syncB;
+          if (dualSynced && !this.wasDualSynced && this.state === GameState.PLAYING) {
+            this.syncBurst = 1;
+          }
+          this.wasDualSynced = dualSynced;
           this.level.update(
             dt,
             this.metronomeA.beatPhase,
-            this.metronomeA.isSynced(),
+            syncA,
             this.metronomeB.beatPhase,
-            this.metronomeB.isSynced()
+            syncB
           );
         } else {
+          this.wasDualSynced = false;
           this.level.update(dt, this.metronome.beatPhase, this.metronome.isSynced());
+        }
+
+        if (this.syncBurst > 0) {
+          this.syncBurst = Math.max(0, this.syncBurst - dt * 1.4);
         }
 
         if (this.state === GameState.PLAYING) {
@@ -1649,6 +1663,7 @@
 
       // Metronome anchor(s)
       if (this.currentLevel === 2) {
+        this.renderDualSyncIndicators(ctx);
         this.metronomeA.render(ctx, this.metronomeA.beatPhase, this.metronomeA.beatPulse, this.state);
         this.metronomeB.render(ctx, this.metronomeB.beatPhase, this.metronomeB.beatPulse, this.state);
       } else {
@@ -1686,6 +1701,82 @@
       }
     }
 
+    renderDualSyncIndicators(ctx) {
+      const mA = this.metronomeA;
+      const mB = this.metronomeB;
+      const syncA = mA.isSynced();
+      const syncB = mB.isSynced();
+      const dualSynced = syncA && syncB;
+
+      ctx.save();
+
+      // 1. Subtle energy conduits linking Valve A -> Lift A and Valve B -> Lift B
+      const drawConduit = (mx, my, plat, synced, pulse) => {
+        ctx.strokeStyle = synced
+          ? `rgba(110, 255, 212, ${0.32 + pulse * 0.36})`
+          : `rgba(104, 216, 255, ${0.14 + pulse * 0.16})`;
+        ctx.lineWidth = synced ? 2 : 1.2;
+        ctx.setLineDash([5, 6]);
+        ctx.beginPath();
+        ctx.moveTo(mx, my + 82);
+        ctx.lineTo(plat.x + plat.w * 0.5, plat.y + plat.h * 0.5);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      };
+      drawConduit(mA.cx, mA.cy, this.level.liftA, syncA, mA.beatPulse);
+      drawConduit(mB.cx, mB.cy, this.level.liftB, syncB, mB.beatPulse);
+
+      // 2. Dual-track rhythm visualizer bar between Valve A and Valve B
+      const barX = 520;
+      const barW = 240;
+      const barY = 92;
+      const centerX = barX + barW * 0.5;
+
+      ctx.fillStyle = 'rgba(6, 18, 30, 0.72)';
+      ctx.strokeStyle = dualSynced
+        ? 'rgba(118, 255, 214, 0.85)'
+        : 'rgba(120, 214, 255, 0.25)';
+      ctx.lineWidth = dualSynced ? 2 : 1.2;
+      ctx.beginPath();
+      ctx.roundRect(barX, barY - 12, barW, 24, 12);
+      ctx.fill();
+      ctx.stroke();
+
+      // Center alignment target tick
+      ctx.strokeStyle = dualSynced ? 'rgba(130, 255, 220, 0.9)' : 'rgba(200, 242, 255, 0.35)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(centerX, barY - 10);
+      ctx.lineTo(centerX, barY + 10);
+      ctx.stroke();
+
+      // Oscillating beat markers for A and B
+      const posA = barX + 18 + ((Math.sin(mA.beatPhase * Math.PI) + 1) * 0.5) * (barW - 36);
+      const posB = barX + 18 + ((Math.sin(mB.beatPhase * Math.PI) + 1) * 0.5) * (barW - 36);
+
+      ctx.fillStyle = syncA ? '#80ffda' : '#68d8ff';
+      ctx.beginPath();
+      ctx.arc(posA, barY - 4, 4 + mA.beatPulse * 2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = syncB ? '#80ffda' : '#ffb86b';
+      ctx.beginPath();
+      ctx.arc(posB, barY + 4, 4 + mB.beatPulse * 2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Expanding shockwave ring on achieving dual sync
+      if (this.syncBurst > 0) {
+        const radius = 24 + (1 - this.syncBurst) * 140;
+        ctx.strokeStyle = `rgba(120, 255, 214, ${this.syncBurst * 0.75})`;
+        ctx.lineWidth = 2.5 * this.syncBurst;
+        ctx.beginPath();
+        ctx.arc(centerX, barY, radius, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+
     renderHUD(ctx, w, h) {
       ctx.save();
       ctx.font = '12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
@@ -1701,15 +1792,27 @@
       // Subtle tutorial instruction banner during active play
       if (this.state === GameState.PLAYING) {
         ctx.textAlign = 'center';
-        const synced = this.metronome.isSynced();
-        ctx.fillStyle = synced ? 'rgba(120, 255, 214, 0.88)' : 'rgba(182, 226, 245, 0.72)';
-        ctx.fillText(
-          synced
-            ? 'SYNC LOCKED — RIDE THE PLATFORM TO THE EXIT PORTAL'
-            : 'DRAG VALVE [Q/E] INTO THE MINT BAND TO SYNC THE PLATFORM',
-          w * 0.5,
-          28
-        );
+        if (this.currentLevel === 2) {
+          const dualSynced = this.metronomeA.isSynced() && this.metronomeB.isSynced();
+          ctx.fillStyle = dualSynced ? 'rgba(120, 255, 214, 0.94)' : 'rgba(182, 226, 245, 0.74)';
+          ctx.fillText(
+            dualSynced
+              ? 'DUAL CADENCE SYNCHRONIZED — CROSS TO THE EXIT PORTAL'
+              : 'ALIGN VALVE A [Q/E] & VALVE B [Z/X] INTO THEIR MINT BANDS',
+            w * 0.5,
+            28
+          );
+        } else {
+          const synced = this.metronome.isSynced();
+          ctx.fillStyle = synced ? 'rgba(120, 255, 214, 0.88)' : 'rgba(182, 226, 245, 0.72)';
+          ctx.fillText(
+            synced
+              ? 'SYNC LOCKED — RIDE THE PLATFORM TO THE EXIT PORTAL'
+              : 'DRAG VALVE [Q/E] INTO THE MINT BAND TO SYNC THE PLATFORM',
+            w * 0.5,
+            28
+          );
+        }
       }
 
       // Top-right state & BPM telemetry
