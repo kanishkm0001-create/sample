@@ -1594,6 +1594,25 @@
   }
 
   // =========================================================================
+  // Level 4 Dual-Lane Finale Vault (Tighter Timing + Two Lanes + EMP)
+  // =========================================================================
+  class DualLaneVaultLevel extends FinalVaultLevel {
+    constructor() {
+      super();
+      this.syncMin = 0.18; // Tighter sync window for Valve A
+      this.syncMax = 0.28;
+      // Upper and lower staggered cycling frost bridges (two-lane route)
+      this.frostBridges = [
+        new FrostBridge(370, 434, 108, 16, 0.9, 2.6, true, 2.0), // Lower lane bridge 1
+        new FrostBridge(716, 344, 112, 16, 0.95, 2.7, true, 2.1), // Lower lane bridge 2
+        new FrostBridge(420, 296, 118, 14, 0.9, 2.5, true, 2.2), // Upper lane bridge
+      ];
+      this.frostBridges[1].timer = 1.1;
+      this.frostBridges[2].timer = 0.6;
+    }
+  }
+
+  // =========================================================================
   // Periodic EMP Pulse Wave System (cooldown -> warning -> active)
   // =========================================================================
   class EMPPulseSystem {
@@ -1709,7 +1728,12 @@
       this.metronome = new MetronomeCore(this.width * 0.5, this.height * 0.44, 'VALVE', 1);
       this.metronomeA = new MetronomeCore(430, 198, 'VALVE A', 0.68);
       this.metronomeB = new MetronomeCore(850, 198, 'VALVE B', 0.68);
-      this.levels = [new TutorialLevel(), new StorageVaultLevel(), new FinalVaultLevel()];
+      this.levels = [
+        new TutorialLevel(),
+        new StorageVaultLevel(),
+        new FinalVaultLevel(),
+        new DualLaneVaultLevel(),
+      ];
       this.currentLevel = 1;
       this.level = this.levels[0];
       this.player = new Player(this.level.spawnX, this.level.spawnY);
@@ -1787,8 +1811,9 @@
       if (this.currentLevel >= 2) {
         this.metronomeA.syncMin = this.level.syncMin;
         this.metronomeA.syncMax = this.level.syncMax;
-        this.metronomeB.syncMin = this.currentLevel === 3 ? 0.30 : 0.34;
-        this.metronomeB.syncMax = this.currentLevel === 3 ? 0.42 : 0.48;
+        this.metronomeB.syncMin = this.currentLevel === 4 ? 0.30 : this.currentLevel === 3 ? 0.30 : 0.34;
+        this.metronomeB.syncMax = this.currentLevel === 4 ? 0.40 : this.currentLevel === 3 ? 0.42 : 0.48;
+        this.emp.cooldownDuration = this.currentLevel === 4 ? 4.2 : 5.2;
         this.metronomeA.reset();
         this.metronomeB.reset();
       } else {
