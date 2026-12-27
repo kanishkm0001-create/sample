@@ -1708,6 +1708,24 @@
   }
 
   // =========================================================================
+  // Level 5 Apex Vault (Final Mastery Challenge)
+  // =========================================================================
+  class ApexVaultLevel extends DualLaneVaultLevel {
+    constructor() {
+      super();
+      this.syncMin = 0.14;
+      this.syncMax = 0.24;
+      this.frostBridges = [
+        new FrostBridge(368, 434, 102, 16, 0.85, 2.4, true, 1.85),
+        new FrostBridge(716, 344, 106, 16, 0.85, 2.5, true, 1.9),
+        new FrostBridge(416, 292, 112, 14, 0.85, 2.3, true, 1.95),
+      ];
+      this.frostBridges[1].timer = 0.9;
+      this.frostBridges[2].timer = 0.45;
+    }
+  }
+
+  // =========================================================================
   // Periodic EMP Pulse Wave System (cooldown -> warning -> active)
   // =========================================================================
   class EMPPulseSystem {
@@ -1893,6 +1911,7 @@
         new StorageVaultLevel(),
         new FinalVaultLevel(),
         new DualLaneVaultLevel(),
+        new ApexVaultLevel(),
       ];
       this.currentLevel = 1;
       this.level = this.levels[0];
@@ -1971,9 +1990,9 @@
       if (this.currentLevel >= 2) {
         this.metronomeA.syncMin = this.level.syncMin;
         this.metronomeA.syncMax = this.level.syncMax;
-        this.metronomeB.syncMin = this.currentLevel === 4 ? 0.30 : this.currentLevel === 3 ? 0.30 : 0.34;
-        this.metronomeB.syncMax = this.currentLevel === 4 ? 0.40 : this.currentLevel === 3 ? 0.42 : 0.48;
-        this.emp.cooldownDuration = this.currentLevel === 4 ? 4.2 : 5.2;
+        this.metronomeB.syncMin = this.currentLevel === 5 ? 0.28 : this.currentLevel >= 3 ? 0.30 : 0.34;
+        this.metronomeB.syncMax = this.currentLevel === 5 ? 0.38 : this.currentLevel === 4 ? 0.40 : this.currentLevel === 3 ? 0.42 : 0.48;
+        this.emp.cooldownDuration = this.currentLevel === 5 ? 3.8 : this.currentLevel === 4 ? 4.2 : 5.2;
         this.metronomeA.reset();
         this.metronomeB.reset();
       } else {
