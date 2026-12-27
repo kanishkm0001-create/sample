@@ -742,8 +742,9 @@
       const halfW = this.width * 0.5;
       for (const plat of platforms) {
         const withinX = this.x + halfW * 0.65 >= plat.x && this.x - halfW * 0.65 <= plat.x + plat.w;
-        const wasAbove = prevY <= plat.y + 8 + Math.max(0, -(plat.dy || 0));
-        const nowAtOrBelow = this.y >= plat.y - 2 && this.y <= plat.y + 22;
+        const pdy = plat.dy || 0;
+        const wasAbove = prevY <= plat.y + 10 + Math.max(0, -pdy);
+        const nowAtOrBelow = this.y >= plat.y - 4 - Math.max(0, pdy) && this.y <= plat.y + 22 + Math.max(0, pdy);
         if (withinX && this.vy >= -20 && wasAbove && nowAtOrBelow) {
           if (!this.grounded && this.vy > 140) {
             this.squashX = 1.18;
@@ -1540,6 +1541,19 @@
     getPlatforms() {
       const solidBridges = this.frostBridges.filter((fb) => fb.isSolid());
       return [this.liftA, this.liftB, ...this.staticPlatforms, ...solidBridges];
+    }
+
+    checkHazard(player) {
+      if (super.checkHazard(player)) return true;
+      // Trigger failure if the player drops into/touches a broken frost fracture zone
+      for (const fb of this.frostBridges) {
+        if (fb.state === 'broken') {
+          const inX = player.x >= fb.x + 6 && player.x <= fb.x + fb.w - 6;
+          const inY = player.y >= fb.y + 2 && player.y <= fb.y + fb.h + 18;
+          if (inX && inY) return true;
+        }
+      }
+      return false;
     }
 
     update(dt, phaseA, syncedA, phaseB = phaseA, syncedB = syncedA, player = null) {
