@@ -8,7 +8,9 @@
     VIRTUAL_WIDTH: 1280,
     VIRTUAL_HEIGHT: 720,
     MAX_DT: 0.05,
-    BPM: 84, // Base ambient cryo-metronome pulse for Phase 1 foundation
+    BPM: 84, // Default base BPM
+    MIN_BPM: 48, // Slowest cadence (weight at outer tip)
+    MAX_BPM: 144, // Fastest cadence (weight near pivot)
     FROST_COUNT: 72,
     MIST_COUNT: 18,
     COLORS: {
@@ -407,13 +409,86 @@
   }
 
   // =========================================================================
-  // Minimal Cryo Metronome Visual (Phase 1 Anchor)
+  // Frost-Valve Metronome Core (Sliding Pendulum Weight)
   // =========================================================================
   class MetronomeCore {
-    render(ctx, cx, cy, beatPhase, pulse, state) {
+    constructor(cx, cy) {
+      this.cx = cx;
+      this.cy = cy;
+      this.pivotY = cy + 18;
+      this.armMinLen = 36;
+      this.armMaxLen = 114;
+      this.armTotalLen = 126;
+
+      // 0 = closest to pivot (fast, MAX_BPM), 1 = outer tip (slow, MIN_BPM)
+      this.weightPos = 0.62;
+      this.swingAngle = 0;
+      this.isDragging = false;
+      this.isHovered = false;
+      this.weightX = cx;
+      this.weightY = this.pivotY - this.getWeightRadius();
+    }
+
+    reset() {
+      this.weightPos = 0.62;
+      this.isDragging = false;
+      this.isHovered = false;
+    }
+
+    getBPM() {
+      return lerp(CONFIG.MAX_BPM, CONFIG.MIN_BPM, this.weightPos);
+    }
+
+    getWeightRadius() {
+      return lerp(this.armMinLen, this.armMaxLen, this.weightPos);
+    }
+
+    getWeightWorldPos(swingAngle = this.swingAngle) {
+      const r = this.getWeightRadius();
+      return {
+        x: this.cx + Math.sin(swingAngle) * r,
+        y: this.pivotY - Math.cos(swingAngle) * r,
+      };
+    }
+
+    hitTestWeight(px, py, threshold = 28) {
+      const dx = px - this.weightX;
+      const dy = py - this.weightY;
+      return dx * dx + dy * dy <= threshold * threshold;
+    }
+
+    setWeightFromPointer(px, py) {
+      const dx = px - this.cx;
+      const dy = this.pivotY - py;
+      const dist = Math.hypot(dx, dy);
+      const t = (dist - this.armMinLen) / (this.armMaxLen - this.armMinLen);
+      this.weightPos = clamp(t, 0, 1);
+    }
+
+    nudgeWeight(delta) {
+      this.weightPos = clamp(this.weightPos + delta, 0, 1);
+    }
+
+    render(ctx, beatPhase, pulse, state) {
+      const cx = this.cx;
+      const cy = this.cy;
+      const pivotY = this.pivotY;
+      const bpm = Math.round(this.getBPM());
+
+      // Swing angle tracks beatPhase continuously
+      this.swingAngle = Math.sin(beatPhase * Math.PI) * 0.72;
+      const sinA = Math.sin(this.swingAngle);
+      const cosA = Math.cos(this.swingAngle);
+
+      const tipX = cx + sinA * this.armTotalLen;
+      const tipY = pivotY - cosA * this.armTotalLen;
+      const weight = this.getWeightWorldPos(this.swingAngle);
+      this.weightX = weight.x;
+      this.weightY = weight.y;
+
       ctx.save();
-      const baseR = 112;
-      const ringAlpha = state === GameState.PAUSED ? 0.25 : 0.42 + pulse * 0.45;
+      const baseR = 118;
+      const ringAlpha = state === GameState.PAUSED ? 0.25 : 0.4 + pulse * 0.44;
 
       // Outer faint guide ring
       ctx.strokeStyle = 'rgba(110, 218, 255, 0.14)';
@@ -442,42 +517,93 @@
         ctx.stroke();
       }
 
-      // Sweeping pendulum arm synced to BPM
-      const swingAngle = Math.sin(beatPhase * Math.PI) * 0.72;
-      const armLen = 96;
-      const tipX = cx + Math.sin(swingAngle) * armLen;
-      const tipY = cy - Math.cos(swingAngle) * armLen;
-
-      ctx.strokeStyle = `rgba(180, 240, 255, ${0.55 + pulse * 0.35})`;
-      ctx.lineWidth = 2;
+      // Sweeping pendulum rail
+      ctx.strokeStyle = `rgba(155, 228, 255, ${0.38 + pulse * 0.28})`;
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(cx, cy + 12);
+      ctx.moveTo(cx, pivotY);
       ctx.lineTo(tipX, tipY);
       ctx.stroke();
 
-      // Pendulum tip glow node
-      const nodeGlow = ctx.createRadialGradient(tipX, tipY, 0, tipX, tipY, 22 + pulse * 10);
-      nodeGlow.addColorStop(0, `rgba(215, 250, 255, ${0.85 + pulse * 0.15})`);
-      nodeGlow.addColorStop(0.4, `rgba(92, 214, 255, ${0.35 + pulse * 0.3})`);
+      // Inner rail slot
+      ctx.strokeStyle = 'rgba(6, 18, 30, 0.9)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx + sinA * this.armMinLen, pivotY - cosA * this.armMinLen);
+      ctx.lineTo(cx + sinA * this.armMaxLen, pivotY - cosA * this.armMaxLen);
+      ctx.stroke();
+
+      // Graduated valve notch marks along the arm
+      ctx.strokeStyle = 'rgba(180, 238, 255, 0.45)';
+      ctx.lineWidth = 1.2;
+      const notches = 6;
+      for (let i = 0; i <= notches; i++) {
+        const r = lerp(this.armMinLen, this.armMaxLen, i / notches);
+        const nx = cx + sinA * r;
+        const ny = pivotY - cosA * r;
+        const px = cosA * 6;
+        const py = sinA * 6;
+        ctx.beginPath();
+        ctx.moveTo(nx - px, ny - py);
+        ctx.lineTo(nx + px, ny + py);
+        ctx.stroke();
+      }
+
+      // Sliding frost-valve weight glow
+      const activeGlow = this.isDragging ? 1.0 : this.isHovered ? 0.65 : 0.0;
+      const nodeGlowR = 24 + pulse * 10 + activeGlow * 10;
+      const nodeGlow = ctx.createRadialGradient(weight.x, weight.y, 0, weight.x, weight.y, nodeGlowR);
+      nodeGlow.addColorStop(0, `rgba(215, 250, 255, ${0.8 + pulse * 0.2})`);
+      nodeGlow.addColorStop(0.45, `rgba(92, 214, 255, ${0.35 + pulse * 0.3 + activeGlow * 0.2})`);
       nodeGlow.addColorStop(1, 'rgba(92, 214, 255, 0)');
       ctx.fillStyle = nodeGlow;
       ctx.beginPath();
-      ctx.arc(tipX, tipY, 22 + pulse * 10, 0, Math.PI * 2);
+      ctx.arc(weight.x, weight.y, nodeGlowR, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = '#e8fbff';
+      // Frost-valve diamond weight body
+      ctx.save();
+      ctx.translate(weight.x, weight.y);
+      ctx.rotate(this.swingAngle);
+      ctx.fillStyle = this.isDragging ? '#e5fbff' : '#173e5c';
+      ctx.strokeStyle = this.isDragging || this.isHovered ? '#e8fbff' : `rgba(140, 232, 255, ${0.78 + pulse * 0.22})`;
+      ctx.lineWidth = this.isDragging ? 2.5 : 1.8;
       ctx.beginPath();
-      ctx.arc(tipX, tipY, 4.5, 0, Math.PI * 2);
+      ctx.moveTo(0, -11);
+      ctx.lineTo(13, 0);
+      ctx.lineTo(0, 11);
+      ctx.lineTo(-13, 0);
+      ctx.closePath();
       ctx.fill();
+      ctx.stroke();
+
+      // Center valve crystal
+      ctx.fillStyle = '#c8f6ff';
+      ctx.beginPath();
+      ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
 
       // Pivot core
       ctx.fillStyle = '#091a2b';
-      ctx.strokeStyle = `rgba(128, 228, 255, ${0.6 + pulse * 0.35})`;
+      ctx.strokeStyle = `rgba(128, 228, 255, ${0.62 + pulse * 0.35})`;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(cx, cy + 12, 9, 0, Math.PI * 2);
+      ctx.arc(cx, pivotY, 9, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+
+      // Compact frost-valve readout below the metronome ring
+      if (state === GameState.PLAYING) {
+        ctx.textAlign = 'center';
+        ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = this.isDragging
+          ? 'rgba(225, 252, 255, 0.95)'
+          : 'rgba(165, 225, 248, 0.68)';
+        const pct = Math.round((1 - this.weightPos) * 100);
+        ctx.fillText(`VALVE ${pct}%  ·  ${bpm} BPM`, cx, cy + baseR + 48);
+      }
 
       ctx.restore();
     }
@@ -760,19 +886,23 @@
       this.rafId = null;
 
       this.environment = new CryoVaultEnvironment(this.width, this.height);
-      this.metronome = new MetronomeCore();
+      this.metronome = new MetronomeCore(this.width * 0.5, this.height * 0.44);
       this.player = new Player(this.width * 0.5, CONFIG.PLAYER.GROUND_Y);
 
       this.input = {
         left: false,
         right: false,
         jumpPressed: false,
+        valveFaster: false,
+        valveSlower: false,
       };
 
       this.handleResize = this.handleResize.bind(this);
       this.handleKeyDown = this.handleKeyDown.bind(this);
       this.handleKeyUp = this.handleKeyUp.bind(this);
       this.handlePointerDown = this.handlePointerDown.bind(this);
+      this.handlePointerMove = this.handlePointerMove.bind(this);
+      this.handlePointerUp = this.handlePointerUp.bind(this);
       this.loop = this.loop.bind(this);
 
       this.init();
@@ -784,6 +914,8 @@
       window.addEventListener('keydown', this.handleKeyDown);
       window.addEventListener('keyup', this.handleKeyUp);
       this.canvas.addEventListener('pointerdown', this.handlePointerDown);
+      window.addEventListener('pointermove', this.handlePointerMove);
+      window.addEventListener('pointerup', this.handlePointerUp);
       this.lastTimestamp = performance.now();
       this.rafId = requestAnimationFrame(this.loop);
     }
@@ -801,6 +933,7 @@
         this.beatCount = 0;
         this.lastBeatIndex = -1;
         this.player.reset();
+        this.metronome.reset();
         this.input.jumpPressed = false;
       }
     }
@@ -835,6 +968,12 @@
         } else if (this.state === GameState.PLAYING && key === ' ' && !e.repeat) {
           this.input.jumpPressed = true;
         }
+      } else if (key === 'q' || key === '-' || key === '[') {
+        e.preventDefault();
+        this.input.valveFaster = true;
+      } else if (key === 'e' || key === '=' || key === ']') {
+        e.preventDefault();
+        this.input.valveSlower = true;
       } else if (key === 'p' || key === 'escape') {
         e.preventDefault();
         if (this.state === GameState.PLAYING) {
@@ -848,6 +987,7 @@
         this.beatPhase = 0;
         this.lastBeatIndex = -1;
         this.player.reset();
+        this.metronome.reset();
         this.setState(GameState.TITLE);
       }
     }
@@ -860,10 +1000,29 @@
         this.input.right = false;
       } else if (key === 'arrowup' || key === 'w' || key === ' ') {
         this.input.jumpPressed = false;
+      } else if (key === 'q' || key === '-' || key === '[') {
+        this.input.valveFaster = false;
+      } else if (key === 'e' || key === '=' || key === ']') {
+        this.input.valveSlower = false;
       }
     }
 
-    handlePointerDown() {
+    getCanvasPoint(e) {
+      const rect = this.canvas.getBoundingClientRect();
+      return {
+        x: ((e.clientX - rect.left) / rect.width) * this.width,
+        y: ((e.clientY - rect.top) / rect.height) * this.height,
+      };
+    }
+
+    handlePointerDown(e) {
+      const pt = this.getCanvasPoint(e);
+      if (this.state === GameState.PLAYING && this.metronome.hitTestWeight(pt.x, pt.y, 34)) {
+        this.metronome.isDragging = true;
+        this.metronome.setWeightFromPointer(pt.x, pt.y);
+        return;
+      }
+
       if (this.state === GameState.TITLE || this.state === GameState.GAME_OVER) {
         this.setState(GameState.PLAYING);
       } else if (this.state === GameState.PAUSED) {
@@ -871,10 +1030,29 @@
       }
     }
 
+    handlePointerMove(e) {
+      const pt = this.getCanvasPoint(e);
+      if (this.metronome.isDragging) {
+        this.metronome.setWeightFromPointer(pt.x, pt.y);
+      }
+      this.metronome.isHovered =
+        this.state === GameState.PLAYING && this.metronome.hitTestWeight(pt.x, pt.y, 34);
+    }
+
+    handlePointerUp() {
+      this.metronome.isDragging = false;
+    }
+
     update(dt) {
       if (this.state !== GameState.PAUSED) {
+        if (this.state === GameState.PLAYING) {
+          const valveSpeed = 0.85;
+          if (this.input.valveFaster) this.metronome.nudgeWeight(-valveSpeed * dt);
+          if (this.input.valveSlower) this.metronome.nudgeWeight(valveSpeed * dt);
+        }
+
         this.elapsedTime += dt;
-        const beatsPerSec = CONFIG.BPM / 60;
+        const beatsPerSec = this.metronome.getBPM() / 60;
         this.beatPhase += dt * beatsPerSec;
 
         const currentBeatIndex = Math.floor(this.beatPhase);
@@ -909,7 +1087,7 @@
       this.environment.render(ctx, this.elapsedTime, this.beatPulse);
 
       // Central metronome anchor
-      this.metronome.render(ctx, cx, cy, this.beatPhase, this.beatPulse, this.state);
+      this.metronome.render(ctx, this.beatPhase, this.beatPulse, this.state);
 
       // Player character on the vault floor
       this.player.render(ctx, this.beatPulse);
@@ -944,14 +1122,14 @@
       ctx.fillStyle = CONFIG.COLORS.textMuted;
       ctx.fillText(`STATE // ${this.state}`, w - 28, 22);
       ctx.fillStyle = 'rgba(130, 222, 255, 0.85)';
-      ctx.fillText(`${CONFIG.BPM} BPM  |  ${Math.round(this.fps)} FPS`, w - 28, 40);
+      ctx.fillText(`${Math.round(this.metronome.getBPM())} BPM  |  ${Math.round(this.fps)} FPS`, w - 28, 40);
 
       // Subtle bottom control hint during active play
       if (this.state === GameState.PLAYING) {
         ctx.textAlign = 'center';
         ctx.fillStyle = 'rgba(182, 226, 245, 0.58)';
         ctx.fillText(
-          `CYCLE ${String(this.beatCount).padStart(4, '0')}   ·   POSE ${this.player.state.toUpperCase()}   ·   [A/D or ←/→] MOVE   ·   [W/↑/SPACE] JUMP   ·   [P] PAUSE`,
+          `CYCLE ${String(this.beatCount).padStart(4, '0')}   ·   [A/D or ←/→] MOVE   ·   [W/↑/SPACE] JUMP   ·   [DRAG or Q/E] VALVE   ·   [P] PAUSE`,
           w * 0.5,
           h - 34
         );
